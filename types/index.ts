@@ -33,6 +33,7 @@ export interface AnswerRequest {
   question: string;
   url: string; // the pasted docs URL: domain lock, and the starting page in "page" mode
   startMode?: StartMode; // default "page"
+  lesson?: string; // optional notes from a teammate, capped at 2,000 characters
 }
 
 // Shape returned by POST /api/answer
@@ -56,4 +57,14 @@ export interface GradeRequest {
 export interface GradeResponse {
   pass: boolean;
   reason: string;
+}
+
+// Shape sent to POST /api/lesson: the lesson-half questions only, never the hidden half
+export interface LessonRequest {
+  url: string;
+  questions: { question: string; keyFacts: string[] }[];
+}
+// Shape returned by POST /api/lesson
+export interface LessonResponse {
+  lesson: string; // at most 1,500 characters
 }
