@@ -1,0 +1,109 @@
+/* Account UI: auth bar, auth form, save box, runs list. Colour variables come from .page in page.module.css. */
+.authBar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2rem;
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.authBar a {
+  text-decoration: underline;
+}
+.authForm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 24rem;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.formError {
+  font-size: 0.85rem;
+  color: var(--fail);
+}
+.saveBox {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+}
+.saveNote {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.saveLink {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  word-break: break-all;
+}
+.saveLink a {
+  text-decoration: underline;
+  color: var(--accent);
+}
+.runsList {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.runItem a {
+  display: block;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.runItem a:hover,
+.runItem a:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.runUrl {
+  display: block;
+  font-weight: 600;
+  word-break: break-all;
+}
+.runMeta {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.backLink {
+  display: inline-block;
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-decoration: underline;
+}
+.reportMeta {
+  margin: 0.4rem 0 1.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+.answer {
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: pre-wrap;
+}

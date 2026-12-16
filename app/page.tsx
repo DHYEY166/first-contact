@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { leakCheck, type LeakResult } from "@/lib/leak-check.mjs";
 import type {
   AnswerResponse,
@@ -9,28 +9,15 @@ import type {
   Question,
   TestsResponse,
 } from "@/types";
+import { clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
+import AuthBar from "./components/AuthBar";
+import SaveRun from "./components/SaveRun";
 import styles from "./page.module.css";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type Phase = "tests" | "before" | "lesson" | "after" | "done";
 type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "other";
-
-interface QResult {
-  answer?: string; // kept so a retry after a grading failure does not answer again
-  pass?: boolean;
-  reason?: string;
-}
-
-interface RunData {
-  url: string;
-  questions?: Question[];
-  before: Record<string, QResult>;
-  after: Record<string, QResult>;
-  lesson?: string;
-  /** Overlap check per hidden question: which key facts the lesson repeats. */
-  leak?: { questionId: string; results: LeakResult[] }[];
-}
 
 interface RunError {
   kind: ErrorKind;
@@ -243,6 +230,16 @@ export default function Home() {
     setData(dataRef.current);
   }, []);
 
+  // A finished run kept in this tab (for example while signing in) comes back on load.
+  useEffect(() => {
+    const pending = readPendingRun();
+    if (!pending || dataRef.current.questions) return;
+    dataRef.current = pending;
+    setData(pending);
+    setInput(pending.url);
+    phaseRef.current = "done";
+    setPhase("done");
+  }, []);
   const goto = (p: Phase) => {
     phaseRef.current = p;
     setPhase(p);
@@ -342,6 +339,7 @@ export default function Home() {
       return;
     }
     setInputError("");
+    clearPendingRun();
     dataRef.current = { url, before: {}, after: {} };
     setData(dataRef.current);
     setPhase("tests");
@@ -349,6 +347,7 @@ export default function Home() {
   };
 
   const startOver = () => {
+    clearPendingRun();
     dataRef.current = EMPTY;
     setData(EMPTY);
     setPhase(null);
@@ -392,6 +391,7 @@ export default function Home() {
 
   return (
     <main className={styles.page}>
+      <AuthBar />
       <h1 className={styles.title}>First Contact</h1>
       <p className={styles.subtitle}>
         Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
@@ -513,7 +513,7 @@ export default function Home() {
           </div>
         </section>
       )}
-
+      {done && hidden.length > 0 && <SaveRun data={data} />}
       {hidden.length > 0 && (
         <section className={styles.card} aria-label="Questions">
           <div className={styles.cardTitle}>Hidden questions</div>

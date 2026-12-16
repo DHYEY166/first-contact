@@ -34,3 +34,12 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Accounts and saved runs
+
+Sign-in and saved runs use an Amplify Gen 3 backend (`amplify.jsonc` `backend`, schema in `migrations/`).
+The test flow itself needs no account, and keeps working if the backend is unreachable.
+
+- Local: `aws amplifygen3 local run` starts the backend (needs Docker) and the dev server together.
+- `/runs` lists the signed-in user's saved runs. `/r/[id]` is a public report: anyone with the link can read it.
+- Reports are read through `public.get_run(id)`; the `runs` table itself is owner-only.
