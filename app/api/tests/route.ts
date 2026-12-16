@@ -9,6 +9,10 @@ export const maxDuration = 60;
 const QUESTION_TYPES: QuestionType[] = ["setup", "everyday", "config", "errors", "limits", "trap"];
 const PER_TYPE = 2;
 const MAX_TRIES = 3;
+// Top-up tries ask for SPARE candidates per missing question. Asked for exactly one, the model tends to
+// return the same duplicate or misaligned item every time, so a single gap failed the whole set.
+const SPARE = 3;
+const TOPUP_WINDOW_MS = 40_000; // top-up tries end within this long after the first try
 const MODEL_TIMEOUT_MS = 45_000;
 const ROUTE_BUDGET_MS = 55_000; // all fetch + Bedrock work must finish inside this
 const MIN_TRY_MS = 8_000; // do not start a try with less time than this left
@@ -130,15 +134,19 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
     ) as Record<QuestionType, number>;
   const missingTotal = () => Object.values(missing()).reduce((a, b) => a + b, 0);
 
+  let topUpDeadline = deadline;
   for (let attempt = 1; attempt <= MAX_TRIES && missingTotal() > 0; attempt++) {
-    if (timeLeft(deadline) < MIN_TRY_MS) {
+    if (attempt === 2) topUpDeadline = Math.min(deadline, Date.now() + TOPUP_WINDOW_MS);
+    const tryDeadline = topUpDeadline;
+    if (timeLeft(tryDeadline) < MIN_TRY_MS) {
       lastError = lastError || "out of time budget";
       break;
     }
     const need = missing();
+    const ask = attempt === 1 ? 1 : SPARE; // candidates requested per missing question
     try {
       const request = QUESTION_TYPES.filter((t) => need[t] > 0)
-        .map((t) => `- ${t}: ${need[t]}`)
+        .map((t) => `- ${t}: ${need[t] * ask}`)
         .join("\n");
       const have = accepted.length
         ? `\n\nAlready accepted (do not repeat these topics):\n${accepted.map((q) => `- [${q.type}] ${q.question}`).join("\n")}`
@@ -153,11 +161,13 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
         prompt: `Questions to write:\n${request}${have}${avoid}\n\nDocumentation text:\n\n${docText}`,
         maxOutputTokens: 3500,
         temperature: 0.3,
-        timeoutMs: callTimeout(deadline),
+        timeoutMs: callTimeout(tryDeadline),
       });
 
-      // Take only what is needed per type, and drop malformed or duplicated items.
-      const room = { ...need };
+      // Take only what is needed per type (plus spares on top-ups), and drop malformed or duplicated items.
+      const room = Object.fromEntries(QUESTION_TYPES.map((t) => [t, need[t] * ask])) as Record<QuestionType, number>;
+      const batchQuestions = new Set<string>();
+      const batchFacts = new Set<string>();
       const fresh: RawQuestion[] = [];
       for (const raw of out.questions) {
         const q = cleanQuestion(raw);
@@ -166,12 +176,18 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
           continue;
         }
         if (room[q.type] <= 0) continue;
-        if (seenQuestions.has(norm(q.question)) || q.keyFacts.some((f) => seenFacts.has(norm(f)))) {
+        if (
+          seenQuestions.has(norm(q.question)) ||
+          batchQuestions.has(norm(q.question)) ||
+          q.keyFacts.some((f) => seenFacts.has(norm(f)) || batchFacts.has(norm(f)))
+        ) {
           logBadOutput(`tests.generate#${attempt}`, "duplicate question or key fact", JSON.stringify(q));
           continue;
         }
         if (new Set(q.keyFacts.map(norm)).size !== q.keyFacts.length) continue;
         room[q.type]--;
+        batchQuestions.add(norm(q.question));
+        q.keyFacts.forEach((f) => batchFacts.add(norm(f)));
         fresh.push(q);
       }
       if (fresh.length === 0) {
@@ -179,13 +195,16 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
         continue;
       }
 
-      for (const q of await keepAligned(deadline, fresh)) {
+      const stillNeed = { ...need };
+      for (const q of await keepAligned(tryDeadline, fresh)) {
+        if (stillNeed[q.type] <= 0) continue; // a spare that is not needed
+        stillNeed[q.type]--;
         accepted.push(q);
         seenQuestions.add(norm(q.question));
         q.keyFacts.forEach((f) => seenFacts.add(norm(f)));
       }
       for (const q of fresh) {
-        if (!accepted.includes(q)) rejected.push(`[${q.type}] ${q.question} (facts: ${q.keyFacts.join("; ")})`);
+        if (!accepted.includes(q) && stillNeed[q.type] > 0) rejected.push(`[${q.type}] ${q.question} (facts: ${q.keyFacts.join("; ")})`);
       }
     } catch (err) {
       lastError = (err as Error).message;
