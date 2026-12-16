@@ -6,68 +6,10 @@
 // half runs here, because /api/lesson never sees the hidden half.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import { leakCheck } from "../lib/leak-check.mjs";
 
-// ── Leak check ────────────────────────────────────────────────────────────────
-const words = (s) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9./_-]+/g, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean);
+export { leakCheck };
 
-function ngrams(tokens, n) {
-  const out = new Set();
-  for (let i = 0; i + n <= tokens.length; i++) out.add(tokens.slice(i, i + n).join(" "));
-  return out;
-}
-
-const STOP = new Set("a an and are as at be by can do does for from has have how if in is it of on or that the this to use was what when which will with you your".split(" "));
-const contentWords = (s) => [...new Set(words(s).filter((w) => !STOP.has(w)))];
-
-/**
- * Flags a hidden key fact when the lesson contains it verbatim (after lower-casing and
- * collapsing punctuation/whitespace) or near-verbatim: at least half of the fact's word
- * trigrams (bigrams for facts under 5 words) appear in the lesson, or the fact's words
- * appear in order in a lesson window no longer than 1.3x the fact.
- */
-export function leakCheck(lesson, hiddenFacts) {
-  const lt = words(lesson);
-  const lessonText = " " + lt.join(" ") + " ";
-  return hiddenFacts.map((fact) => {
-    const ft = words(fact);
-    const verbatim = lessonText.includes(" " + ft.join(" ") + " ");
-    const n = ft.length >= 5 ? 3 : 2;
-    const fg = ngrams(ft, n);
-    const lg = ngrams(lt, n);
-    const shared = [...fg].filter((g) => lg.has(g));
-    const overlap = fg.size ? shared.length / fg.size : 0;
-    // window: shortest lesson span containing the fact's words in order (greedy, per start)
-    let window = Infinity;
-    for (let s = 0; s < lt.length; s++) {
-      if (lt[s] !== ft[0]) continue;
-      let k = 0;
-      let e = s;
-      for (; e < lt.length && k < ft.length; e++) if (lt[e] === ft[k]) k++;
-      if (k === ft.length) window = Math.min(window, e - s);
-    }
-    const inOrder = window <= Math.ceil(ft.length * 1.3);
-    // Looser signal, reported for human review but not a failure: share of the fact's
-    // content words (stop words removed) that appear anywhere in the lesson.
-    const cw = contentWords(fact);
-    const lessonWords = new Set(lt);
-    const coverage = cw.length ? cw.filter((w) => lessonWords.has(w)).length / cw.length : 0;
-    return {
-      fact,
-      coverage: Number(coverage.toFixed(2)),
-      review: coverage >= 0.7,
-      leaked: verbatim || overlap >= 0.5 || inOrder,
-      verbatim,
-      trigramOverlap: Number(overlap.toFixed(2)),
-      sharedPhrases: shared.slice(0, 5),
-    };
-  });
-}
 
 // ── Runner ────────────────────────────────────────────────────────────────────
 async function main() {

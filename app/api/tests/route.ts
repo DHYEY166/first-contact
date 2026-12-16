@@ -1,114 +1,81 @@
-import { generateText } from "ai";
-import { model } from "@/lib/bedrock";
+import { z } from "zod";
 import { fetchDocsSafe } from "@/lib/url-guard";
 import { readPayload } from "@/lib/payload";
+import { generateStructured, logBadOutput } from "@/lib/structured";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
 
 const QUESTION_TYPES: QuestionType[] = ["setup", "everyday", "config", "errors", "limits", "trap"];
-const BEDROCK_TIMEOUT_MS = 45_000;
+const PER_TYPE = 2;
+const MAX_TRIES = 3;
+const MODEL_TIMEOUT_MS = 45_000;
 const ROUTE_BUDGET_MS = 55_000; // all fetch + Bedrock work must finish inside this
+const MIN_TRY_MS = 8_000; // do not start a try with less time than this left
 
-interface RawQuestion {
-  type: QuestionType;
-  question: string;
-  keyFacts: string[];
-}
+// ── Schemas ────────────────────────────────────────────────────────────────────
 
-// ── Bedrock call ───────────────────────────────────────────────────────────────
+const RawQuestionSchema = z.object({
+  type: z.enum(["setup", "everyday", "config", "errors", "limits", "trap"]),
+  question: z.string().describe("The question text"),
+  keyFacts: z.array(z.string()).describe("2 to 4 short facts a correct answer must include"),
+});
+const GenerateSchema = z.object({ questions: z.array(RawQuestionSchema) });
+const VerifySchema = z.object({
+  results: z.array(
+    z.object({
+      i: z.number().int().describe("The item number"),
+      aligned: z.boolean(),
+      why: z.string().describe("Short reason"),
+    })
+  ),
+});
 
-/** One Bedrock call, capped at 45s and at whatever is left of the route budget. */
-async function callBedrock(
-  deadline: number,
-  system: string,
-  prompt: string,
-  maxOutputTokens: number
-): Promise<string> {
-  const ms = Math.min(BEDROCK_TIMEOUT_MS, deadline - Date.now() - 1_000);
-  if (ms < 3_000) throw new Error("Out of time budget before calling the model");
-  const result = await generateText({
-    model,
-    instructions: system,
-    prompt,
-    maxOutputTokens,
-    temperature: 0.3,
-    abortSignal: AbortSignal.timeout(ms),
-    timeout: { totalMs: ms },
-  });
-  return result.text;
-}
+type RawQuestion = z.infer<typeof RawQuestionSchema>;
 
-function extractJson(text: string, open: "[" | "{", close: "]" | "}"): unknown {
-  const start = text.indexOf(open);
-  const end = text.lastIndexOf(close);
-  if (start === -1 || end <= start) throw new Error(`No JSON ${open}${close} in model response`);
-  return JSON.parse(text.slice(start, end + 1));
-}
-
-// ── Validation ─────────────────────────────────────────────────────────────────
+// ── Helpers ────────────────────────────────────────────────────────────────────
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-function validateQuestions(raw: unknown): RawQuestion[] {
-  if (!Array.isArray(raw) || raw.length !== 12) {
-    throw new Error(`Expected 12 questions, got ${Array.isArray(raw) ? raw.length : "a non-array"}`);
-  }
-  const counts = new Map<string, number>();
-  const seenFacts = new Map<string, number>();
-  raw.forEach((q, i) => {
-    const o = q as Partial<RawQuestion> | null;
-    if (
-      !o ||
-      typeof o !== "object" ||
-      !QUESTION_TYPES.includes(o.type as QuestionType) ||
-      typeof o.question !== "string" ||
-      !o.question.trim() ||
-      !Array.isArray(o.keyFacts) ||
-      o.keyFacts.length < 2 ||
-      o.keyFacts.length > 4 ||
-      o.keyFacts.some((f) => typeof f !== "string" || !f.trim())
-    ) {
-      throw new Error(`Question ${i} has the wrong shape`);
-    }
-    counts.set(o.type!, (counts.get(o.type!) ?? 0) + 1);
-    for (const f of o.keyFacts) {
-      const key = norm(f);
-      if (seenFacts.has(key) && seenFacts.get(key) !== i) {
-        throw new Error(`Key fact "${f}" appears under questions ${seenFacts.get(key)} and ${i}`);
-      }
-      seenFacts.set(key, i);
-    }
-  });
-  for (const t of QUESTION_TYPES) {
-    if (counts.get(t) !== 2) throw new Error(`Expected exactly 2 "${t}" questions, got ${counts.get(t) ?? 0}`);
-  }
-  return raw as RawQuestion[];
+const timeLeft = (deadline: number) => deadline - Date.now();
+const callTimeout = (deadline: number) => Math.min(MODEL_TIMEOUT_MS, timeLeft(deadline) - 1_000);
+
+/** Trims text, and returns null when the item breaks the content rules (2 to 4 non-empty facts). */
+function cleanQuestion(q: RawQuestion): RawQuestion | null {
+  const question = q.question.trim();
+  const keyFacts = q.keyFacts.map((f) => f.trim()).filter(Boolean);
+  if (!question || keyFacts.length < 2 || keyFacts.length > 4) return null;
+  return { type: q.type, question, keyFacts };
 }
 
 const VERIFY_SYSTEM = `You check that test questions are paired with the right answer facts.
-You get numbered items, each with a question and key facts. For every item, decide whether ALL of its key facts are
-facts a correct answer to THAT question would contain. Mark it not aligned if any fact belongs to a different
-question or is unrelated to what the question asks.
+You get numbered items, each with a question and key facts. For every item, decide whether the key facts are
+facts a correct answer to THAT question would contain. Mark an item not aligned only when a fact clearly belongs to a
+different question or is unrelated to what the question asks.
 Judge ONLY that. Do not judge wording, style, redundancy between facts, or whether the facts are complete.
-Reply with ONLY a JSON array, one object per item: [{"i":0,"aligned":true,"why":"short reason"}, ...]`;
+Return one result per item, using the item's number.`;
 
-async function checkAlignment(deadline: number, qs: RawQuestion[]): Promise<void> {
-  const items = qs
+/** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
+async function keepAligned(deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
+  const items = candidates
     .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f) => `- ${f}`).join("\n")}`)
     .join("\n\n");
-  const out = extractJson(await callBedrock(deadline, VERIFY_SYSTEM, items, 1500), "[", "]");
-  if (!Array.isArray(out) || out.length !== qs.length) throw new Error("Alignment check returned the wrong shape");
-  const bad: string[] = [];
-  const seen = new Set<number>();
-  for (const r of out as { i?: unknown; aligned?: unknown; why?: unknown }[]) {
-    if (typeof r?.i !== "number" || typeof r.aligned !== "boolean" || seen.has(r.i) || r.i < 0 || r.i >= qs.length) {
-      throw new Error("Alignment check returned the wrong shape");
-    }
-    seen.add(r.i);
-    if (!r.aligned) bad.push(`#${r.i} (${String(r.why ?? "mismatch")})`);
-  }
-  if (bad.length) throw new Error(`Key facts do not match their question: ${bad.join("; ")}`);
+  const { results } = await generateStructured({
+    label: "tests.verify",
+    schema: VerifySchema,
+    system: VERIFY_SYSTEM,
+    prompt: items,
+    maxOutputTokens: 1500,
+    temperature: 0,
+    timeoutMs: callTimeout(deadline),
+  });
+  const verdict = new Map(results.map((r) => [r.i, r]));
+  return candidates.filter((q, i) => {
+    const r = verdict.get(i);
+    if (r?.aligned) return true;
+    logBadOutput("tests.misaligned", r?.why ?? "no verdict returned for this item", JSON.stringify(q));
+    return false;
+  });
 }
 
 // ── Balanced split ─────────────────────────────────────────────────────────────
@@ -135,42 +102,106 @@ function splitIntoHalves(raw: RawQuestion[]): Question[] {
 
 // ── Generation ─────────────────────────────────────────────────────────────────
 
-const GENERATE_SYSTEM = `You are a documentation analyst. Generate exactly 12 test questions from the documentation text provided.
-Return ONLY a JSON array. No prose, no markdown fences.
-
-Rules:
-- Exactly 2 questions per type. The 6 types: setup, everyday, config, errors, limits, trap.
+const GENERATE_SYSTEM = `You are a documentation analyst. Generate test questions from the documentation text provided.
+You are told how many questions of each type to write. The 6 types:
   - setup: getting started or installation steps
   - everyday: typical day-to-day usage
   - config: configuration options or tuning
   - errors: common errors and how to fix them
   - limits: quotas, limits, or constraints
   - trap: subtle gotchas or non-obvious behaviour
-- Each item is ONE object holding the question and its own key facts together:
-  {"type": "...", "question": "...", "keyFacts": ["...", "..."]}
-- keyFacts: 2 to 4 short strings, stated in the documentation, that a correct answer to THIS question must include.
+Rules:
+- Write exactly the number of questions requested for each type, no others.
+- Each question comes with its own keyFacts: 2 to 4 short strings, stated in the documentation, that a correct answer to THIS question must include.
   Every key fact must directly answer the question next to it. Never reuse or repeat a fact under a different question.
-- The 2 questions of one type must ask about different things.
+- Questions of the same type must ask about different things, and must differ from any already-accepted questions you are shown.
 - Questions must be answerable from the documentation text.`;
 
-async function generateQuestions(deadline: number, docText: string): Promise<Question[]> {
-  let feedback = "";
+/** Builds a full set of 6 types x 2 questions. Later tries ask only for what is still missing. */
+async function buildQuestionSet(deadline: number, docText: string): Promise<RawQuestion[]> {
+  const accepted: RawQuestion[] = [];
+  const seenFacts = new Set<string>();
+  const seenQuestions = new Set<string>();
+  const rejected: string[] = [];
   let lastError = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const missing = () =>
+    Object.fromEntries(
+      QUESTION_TYPES.map((t) => [t, PER_TYPE - accepted.filter((q) => q.type === t).length])
+    ) as Record<QuestionType, number>;
+  const missingTotal = () => Object.values(missing()).reduce((a, b) => a + b, 0);
+
+  for (let attempt = 1; attempt <= MAX_TRIES && missingTotal() > 0; attempt++) {
+    if (timeLeft(deadline) < MIN_TRY_MS) {
+      lastError = lastError || "out of time budget";
+      break;
+    }
+    const need = missing();
     try {
-      const prompt = `Documentation text:\n\n${docText}${
-        feedback ? `\n\nYour previous attempt was rejected: ${feedback}\nFix that problem.` : ""
-      }`;
-      const text = await callBedrock(deadline, GENERATE_SYSTEM, prompt, 3000);
-      const raw = validateQuestions(extractJson(text, "[", "]"));
-      await checkAlignment(deadline, raw);
-      return splitIntoHalves(raw);
+      const request = QUESTION_TYPES.filter((t) => need[t] > 0)
+        .map((t) => `- ${t}: ${need[t]}`)
+        .join("\n");
+      const have = accepted.length
+        ? `\n\nAlready accepted (do not repeat these topics):\n${accepted.map((q) => `- [${q.type}] ${q.question}`).join("\n")}`
+        : "";
+      const avoid = rejected.length
+        ? `\n\nRejected earlier, so write different questions with facts that fit:\n${rejected.slice(-6).map((r) => `- ${r}`).join("\n")}`
+        : "";
+      const out = await generateStructured({
+        label: `tests.generate#${attempt}`,
+        schema: GenerateSchema,
+        system: GENERATE_SYSTEM,
+        prompt: `Questions to write:\n${request}${have}${avoid}\n\nDocumentation text:\n\n${docText}`,
+        maxOutputTokens: 3500,
+        temperature: 0.3,
+        timeoutMs: callTimeout(deadline),
+      });
+
+      // Take only what is needed per type, and drop malformed or duplicated items.
+      const room = { ...need };
+      const fresh: RawQuestion[] = [];
+      for (const raw of out.questions) {
+        const q = cleanQuestion(raw);
+        if (!q) {
+          logBadOutput(`tests.generate#${attempt}`, "question breaks the content rules", JSON.stringify(raw));
+          continue;
+        }
+        if (room[q.type] <= 0) continue;
+        if (seenQuestions.has(norm(q.question)) || q.keyFacts.some((f) => seenFacts.has(norm(f)))) {
+          logBadOutput(`tests.generate#${attempt}`, "duplicate question or key fact", JSON.stringify(q));
+          continue;
+        }
+        if (new Set(q.keyFacts.map(norm)).size !== q.keyFacts.length) continue;
+        room[q.type]--;
+        fresh.push(q);
+      }
+      if (fresh.length === 0) {
+        lastError = "the model returned no usable questions";
+        continue;
+      }
+
+      for (const q of await keepAligned(deadline, fresh)) {
+        accepted.push(q);
+        seenQuestions.add(norm(q.question));
+        q.keyFacts.forEach((f) => seenFacts.add(norm(f)));
+      }
+      for (const q of fresh) {
+        if (!accepted.includes(q)) rejected.push(`[${q.type}] ${q.question} (facts: ${q.keyFacts.join("; ")})`);
+      }
     } catch (err) {
       lastError = (err as Error).message;
-      feedback = lastError;
+      console.error(JSON.stringify({ tag: "tests-try-failed", attempt, error: lastError.slice(0, 500) }));
     }
   }
-  throw new Error(lastError);
+
+  if (missingTotal() > 0) {
+    const gaps = QUESTION_TYPES.filter((t) => missing()[t] > 0)
+      .map((t) => `${t} x${missing()[t]}`)
+      .join(", ");
+    throw new Error(
+      `Could not build a full set of 12 questions (still missing: ${gaps})${lastError ? `. Last problem: ${lastError}` : ""}`
+    );
+  }
+  return accepted;
 }
 
 // ── Route handler ──────────────────────────────────────────────────────────────
@@ -194,11 +225,11 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const questions = await generateQuestions(deadline, text);
+    const questions = splitIntoHalves(await buildQuestionSet(deadline, text));
     return Response.json({ questions, domain });
   } catch (err) {
     return Response.json(
-      { error: `Could not generate valid questions after 2 attempts: ${(err as Error).message}` },
+      { error: (err as Error).message },
       { status: 502 }
     );
   }

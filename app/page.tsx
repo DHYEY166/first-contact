@@ -1,434 +1,601 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
+import { leakCheck, type LeakResult } from "@/lib/leak-check.mjs";
 import type {
-  Question,
-  AnswerResult,
-  GradeResult,
-  TestsResponse,
   AnswerResponse,
   GradeResponse,
+  LessonResponse,
+  Question,
+  TestsResponse,
 } from "@/types";
+import styles from "./page.module.css";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type RunStatus = "idle" | "generating" | "running" | "done" | "error";
+type Phase = "tests" | "before" | "lesson" | "after" | "done";
+type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "other";
 
-type QuestionStatus = "pending" | "answering" | "grading" | "done" | "error";
-
-interface QuestionState {
-  question: Question;
-  status: QuestionStatus;
-  answer?: AnswerResult;
-  grade?: GradeResult;
-  errorMsg?: string;
+interface QResult {
+  answer?: string; // kept so a retry after a grading failure does not answer again
+  pass?: boolean;
+  reason?: string;
 }
 
-// ── API helpers ───────────────────────────────────────────────────────────────
+interface RunData {
+  url: string;
+  questions?: Question[];
+  before: Record<string, QResult>;
+  after: Record<string, QResult>;
+  lesson?: string;
+  /** Overlap check per hidden question: which key facts the lesson repeats. */
+  leak?: { questionId: string; results: LeakResult[] }[];
+}
 
-// Request bodies go out as {"payload": base64(JSON)}: the CDN firewall rejects some
-// plain strings (e.g. ".aws/credentials") that can appear in answers. Responses are plain JSON.
+interface RunError {
+  kind: ErrorKind;
+  phase: Phase;
+  message: string;
+}
+
+class ApiError extends Error {
+  constructor(
+    message: string,
+    public kind: ErrorKind,
+    public status?: number
+  ) {
+    super(message);
+  }
+}
+
+// ── API ───────────────────────────────────────────────────────────────────────
+
+// Request bodies go out as {"payload": base64(JSON)}; see lib/payload.ts.
 function toBase64(text: string): string {
   let binary = "";
   new TextEncoder().encode(text).forEach((b) => (binary += String.fromCharCode(b)));
   return btoa(binary);
 }
 
-async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const resp = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ payload: toBase64(JSON.stringify(body)) }),
-  });
+const THROTTLE_RE = /too many requests|throttl|rate exceeded|rate limit/i;
+const MAX_THROTTLE_RETRIES = 3;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function postOnce<T>(path: string, body: unknown): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payload: toBase64(JSON.stringify(body)) }),
+      signal: AbortSignal.timeout(100_000),
+    });
+  } catch (err) {
+    if ((err as Error).name === "TimeoutError") {
+      throw new ApiError("The server took too long to respond.", "timeout");
+    }
+    throw new ApiError("Could not reach the server. Check your connection.", "network");
+  }
   const text = await resp.text();
   let data: { error?: string } | null = null;
   try {
     data = JSON.parse(text);
   } catch {
-    // non-JSON response (for example a CDN error page)
+    // Non-JSON body, for example a gateway timeout page.
   }
-  if (!resp.ok) {
-    throw new Error(data?.error ?? `HTTP ${resp.status}`);
+  if (resp.ok && data) return data as T;
+
+  const message = data?.error ?? `HTTP ${resp.status}`;
+  if (resp.status === 429 || THROTTLE_RE.test(message)) {
+    throw new ApiError(message, "throttled", resp.status);
   }
-  return data as T;
+  if (resp.status === 504 || resp.status === 503 || /timed out/i.test(message)) {
+    throw new ApiError(data?.error ?? "The request timed out.", "timeout", resp.status);
+  }
+  if (resp.status === 400 && /^Failed to fetch docs/i.test(message)) {
+    throw new ApiError(message.replace(/^Failed to fetch docs:\s*/i, ""), "fetch", resp.status);
+  }
+  if (resp.status === 400 && /^Bad request/i.test(message)) {
+    throw new ApiError(message.replace(/^Bad request:\s*/i, ""), "url", resp.status);
+  }
+  throw new ApiError(message, "other", resp.status);
 }
 
-// ── Sub-components ────────────────────────────────────────────────────────────
-
-function StatusIcon({ status }: { status: QuestionStatus }) {
-  if (status === "pending") return <span style={{ color: "#aaa" }}>○</span>;
-  if (status === "answering") return <span style={{ color: "#f90" }}>⟳</span>;
-  if (status === "grading") return <span style={{ color: "#f90" }}>⟳</span>;
-  if (status === "error") return <span style={{ color: "#e44" }}>✕</span>;
-  return null; // "done" — rendered by pass/fail below
+/** Posts one request. Backs off and retries a few times when Bedrock throttles. */
+async function post<T>(
+  path: string,
+  body: unknown,
+  onNotice: (msg: string) => void
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await postOnce<T>(path, body);
+      onNotice("");
+      return result;
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.kind !== "throttled" || attempt >= MAX_THROTTLE_RETRIES) {
+        onNotice("");
+        throw e;
+      }
+      const wait = 4 * (attempt + 1);
+      for (let s = wait; s > 0; s--) {
+        onNotice(
+          `Bedrock is throttling requests. Retrying in ${s}s (retry ${attempt + 1} of ${MAX_THROTTLE_RETRIES}).`
+        );
+        await sleep(1000);
+      }
+      onNotice("");
+    }
+  }
 }
 
-function HalfBadge({ half }: { half: "lesson" | "hidden" }) {
-  const style: React.CSSProperties = {
-    fontSize: "0.65rem",
-    padding: "1px 6px",
-    borderRadius: 4,
-    fontWeight: 600,
-    letterSpacing: "0.04em",
-    background: half === "hidden" ? "#2a4a7f" : "#2a5a3a",
-    color: "#fff",
-    marginLeft: 8,
-    verticalAlign: "middle",
-  };
-  return <span style={style}>{half === "hidden" ? "HIDDEN" : "LESSON"}</span>;
+function normalizeUrl(input: string): { url?: string; error?: string } {
+  let raw = input.trim();
+  if (!raw) return { error: "Paste a documentation URL first." };
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = "https://" + raw;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { error: "That is not a valid URL. Try something like https://docs.example.com/guide." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { error: "Only http and https URLs work." };
+  }
+  if (!parsed.hostname.includes(".")) {
+    return { error: "That hostname does not look right. Include the full domain, like docs.example.com." };
+  }
+  return { url: parsed.toString() };
 }
 
-function QuestionRow({ qs, index }: { qs: QuestionState; index: number }) {
-  const { question, status, grade, errorMsg } = qs;
-  const passColor =
-    grade?.pass === true ? "#3c3" : grade?.pass === false ? "#e44" : undefined;
+const ERROR_TITLES: Record<ErrorKind, string> = {
+  url: "That URL was rejected",
+  fetch: "Could not fetch the docs",
+  throttled: "Bedrock is throttling requests",
+  timeout: "A request timed out",
+  network: "Network problem",
+  other: "Something went wrong",
+};
 
+const PHASE_LABELS: Record<Phase, string> = {
+  tests: "while writing the test questions",
+  before: "while answering without the lesson",
+  lesson: "while writing the lesson",
+  after: "while answering with the lesson",
+  done: "",
+};
+
+// ── Small components ──────────────────────────────────────────────────────────
+
+function Pill({ result, pending }: { result?: QResult; pending: "wait" | "active" }) {
+  if (result?.pass === true) return <span className={`${styles.pill} ${styles.pillPass}`}>Pass</span>;
+  if (result?.pass === false) return <span className={`${styles.pill} ${styles.pillFail}`}>Fail</span>;
   return (
-    <div
-      style={{
-        padding: "10px 14px",
-        borderRadius: 8,
-        marginBottom: 8,
-        background: "var(--row-bg, rgba(255,255,255,0.04))",
-        border: `1px solid ${passColor ?? "#333"}`,
-        display: "flex",
-        flexDirection: "column",
-        gap: 4,
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-        <span style={{ fontSize: "0.75rem", color: "#888", minWidth: 24 }}>
-          {index + 1}.
-        </span>
-        <span
-          style={{
-            fontSize: "0.78rem",
-            color: "#bbb",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            minWidth: 70,
-          }}
-        >
-          {question.type}
-        </span>
-        <span style={{ flex: 1, fontSize: "0.9rem" }}>{question.question}</span>
-        <HalfBadge half={question.half} />
-        <span style={{ minWidth: 20, textAlign: "center" }}>
-          {status !== "done" ? (
-            <StatusIcon status={status} />
-          ) : grade ? (
-            <span style={{ color: passColor, fontWeight: 700 }}>
-              {grade.pass ? "✓" : "✕"}
-            </span>
-          ) : null}
-        </span>
-      </div>
-
-      {status === "done" && grade && (
-        <div
-          style={{
-            fontSize: "0.8rem",
-            color: passColor,
-            paddingLeft: 32,
-          }}
-        >
-          {grade.reason}
-        </div>
-      )}
-
-      {status === "error" && errorMsg && (
-        <div style={{ fontSize: "0.8rem", color: "#e88", paddingLeft: 32 }}>
-          {errorMsg}
-        </div>
-      )}
-
-      {status === "done" && qs.answer && qs.answer.pagesRead.length > 0 && (
-        <div style={{ fontSize: "0.75rem", color: "#888", paddingLeft: 32 }}>
-          Pages read:{" "}
-          {qs.answer.pagesRead.map((p, i) => (
-            <a
-              key={i}
-              href={p}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: "#66aaff", marginRight: 8, wordBreak: "break-all" }}
-            >
-              {new URL(p).pathname}
-            </a>
-          ))}
-        </div>
-      )}
-    </div>
+    <span className={`${styles.pill} ${styles.pillWait}`} aria-label={pending === "active" ? "In progress" : "Waiting"}>
+      {pending === "active" ? <span className={styles.spin}>⟳</span> : "–"}
+    </span>
   );
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+type StepState = "pending" | "active" | "done" | "error";
+
+function Step({ state, label, count }: { state: StepState; label: string; count?: string }) {
+  const icon = state === "done" ? "✓" : state === "error" ? "✕" : state === "active" ? "⟳" : "○";
+  const cls =
+    state === "done" ? styles.stepDone
+    : state === "active" ? styles.stepActive
+    : state === "error" ? styles.stepError
+    : styles.stepPending;
+  return (
+    <li className={`${styles.step} ${cls}`}>
+      <span className={`${styles.stepIcon} ${state === "active" ? styles.spin : ""}`} aria-hidden>
+        {icon}
+      </span>
+      <span>{label}</span>
+      {count && <span className={styles.stepCount}>{count}</span>}
+    </li>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <button type="button" className={styles.copy} onClick={copy}>
+      {copied ? "Copied" : "Copy lesson"}
+    </button>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────────────────
+
+const EMPTY: RunData = { url: "", before: {}, after: {} };
 
 export default function Home() {
-  const [url, setUrl] = useState("");
-  const [runStatus, setRunStatus] = useState<RunStatus>("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [questionStates, setQuestionStates] = useState<QuestionState[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [input, setInput] = useState("");
+  const [data, setData] = useState<RunData>(EMPTY);
+  const [phase, setPhase] = useState<Phase | null>(null); // null = not started
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<RunError | null>(null);
+  const [inputError, setInputError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  // Derived: score on hidden half only
-  const hiddenStates = questionStates.filter(
-    (qs) => qs.question.half === "hidden" && qs.status === "done" && qs.grade
-  );
-  const hiddenTotal = questionStates.filter(
-    (qs) => qs.question.half === "hidden"
-  ).length;
-  const hiddenPassed = hiddenStates.filter((qs) => qs.grade?.pass).length;
-  const totalDone = questionStates.filter((qs) => qs.status === "done" || qs.status === "error").length;
+  // The ref is the source of truth so a retry resumes from what already finished.
+  const dataRef = useRef<RunData>(EMPTY);
+  const phaseRef = useRef<Phase>("tests");
 
-  const updateQS = useCallback(
-    (index: number, patch: Partial<QuestionState>) => {
-      setQuestionStates((prev) => {
-        const next = [...prev];
-        next[index] = { ...next[index], ...patch };
-        return next;
-      });
-    },
-    []
-  );
+  const patch = useCallback((fn: (d: RunData) => RunData) => {
+    dataRef.current = fn(dataRef.current);
+    setData(dataRef.current);
+  }, []);
 
-  const handleRun = useCallback(async () => {
-    if (!url.trim()) return;
+  const goto = (p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  };
 
-    setRunStatus("generating");
-    setErrorMsg("");
-    setQuestionStates([]);
-    setCurrentIndex(0);
+  const execute = useCallback(async () => {
+    setRunning(true);
+    setError(null);
+    const url = dataRef.current.url;
 
-    // 1. Generate questions
-    const docsUrl = url.trim();
-    let questions: Question[];
+    // Answers the hidden half one question at a time, grading each as it finishes.
+    const answerHidden = async (which: "before" | "after") => {
+      const questions = dataRef.current.questions!.filter((q) => q.half === "hidden");
+      const lesson = which === "after" ? dataRef.current.lesson : undefined;
+      for (const q of questions) {
+        if (dataRef.current[which][q.id]?.pass !== undefined) continue;
+        let answer = dataRef.current[which][q.id]?.answer;
+        if (answer === undefined) {
+          const a = await post<AnswerResponse>(
+            "/api/answer",
+            { question: q.question, url, startMode: "home", ...(lesson ? { lesson } : {}) },
+            setNotice
+          );
+          answer = a.answer;
+          patch((d) => ({ ...d, [which]: { ...d[which], [q.id]: { answer } } }));
+        }
+        const g = await post<GradeResponse>(
+          "/api/grade",
+          { question: q.question, keyFacts: q.keyFacts, answer },
+          setNotice
+        );
+        patch((d) => ({
+          ...d,
+          [which]: { ...d[which], [q.id]: { answer, pass: g.pass, reason: g.reason } },
+        }));
+      }
+    };
+
     try {
-      const data = await apiPost<TestsResponse>("/api/tests", { url: docsUrl });
-      questions = data.questions;
+      if (!dataRef.current.questions) {
+        goto("tests");
+        const t = await post<TestsResponse>("/api/tests", { url }, setNotice);
+        const qs = t.questions;
+        if (
+          !Array.isArray(qs) ||
+          !qs.some((q) => q.half === "hidden") ||
+          !qs.some((q) => q.half === "lesson")
+        ) {
+          throw new ApiError("The test generator returned an unexpected shape.", "other");
+        }
+        patch((d) => ({ ...d, questions: qs }));
+      }
+
+      goto("before");
+      await answerHidden("before");
+
+      if (dataRef.current.lesson === undefined) {
+        goto("lesson");
+        const questions = dataRef.current.questions!;
+        const l = await post<LessonResponse>(
+          "/api/lesson",
+          {
+            url,
+            questions: questions
+              .filter((q) => q.half === "lesson")
+              .map((q) => ({ question: q.question, keyFacts: q.keyFacts })),
+          },
+          setNotice
+        );
+        const leak = questions
+          .filter((q) => q.half === "hidden")
+          .map((q) => ({ questionId: q.id, results: leakCheck(l.lesson, q.keyFacts) }));
+        patch((d) => ({ ...d, lesson: l.lesson, leak }));
+      }
+
+      goto("after");
+      await answerHidden("after");
+      goto("done");
     } catch (err) {
-      setRunStatus("error");
-      setErrorMsg((err as Error).message);
+      const e = err as ApiError;
+      setError({
+        kind: e.kind ?? "other",
+        phase: phaseRef.current,
+        message: e.message || "Unknown error",
+      });
+    } finally {
+      setNotice("");
+      setRunning(false);
+    }
+  }, [patch]);
+
+  const handleRun = () => {
+    if (running) return;
+    const { url, error: bad } = normalizeUrl(input);
+    if (!url) {
+      setInputError(bad ?? "Invalid URL");
       return;
     }
+    setInputError("");
+    dataRef.current = { url, before: {}, after: {} };
+    setData(dataRef.current);
+    setPhase("tests");
+    void execute();
+  };
 
-    // Initialise all question states as pending
-    const initial: QuestionState[] = questions.map((q) => ({
-      question: q,
-      status: "pending",
-    }));
-    setQuestionStates(initial);
-    setRunStatus("running");
+  const startOver = () => {
+    dataRef.current = EMPTY;
+    setData(EMPTY);
+    setPhase(null);
+    setError(null);
+    setInputError("");
+  };
 
-    // 2. Run each question sequentially
-    for (let i = 0; i < questions.length; i++) {
-      setCurrentIndex(i);
+  // ── Derived ──
+  const hidden = (data.questions ?? []).filter((q) => q.half === "hidden");
+  const count = (which: "before" | "after") =>
+    hidden.filter((q) => data[which][q.id]?.pass !== undefined).length;
+  const passes = (which: "before" | "after") => hidden.filter((q) => data[which][q.id]?.pass).length;
+  const done = phase === "done" && !error;
+  const started = phase !== null;
+  const doneCount = count("before") + count("after");
+  const progress =
+    hidden.length === 0 ? 0 : ((data.questions ? 1 : 0) + doneCount + (data.lesson !== undefined ? 1 : 0)) /
+      (hidden.length * 2 + 2);
 
-      // --- Answer ---
-      updateQS(i, { status: "answering" });
-      let answerResult: AnswerResult;
-      try {
-        const ans = await apiPost<AnswerResponse>("/api/answer", {
-          question: questions[i].question,
-          url: docsUrl,
-        });
-        answerResult = {
-          questionId: questions[i].id,
-          answer: ans.answer,
-          pagesRead: ans.pagesRead,
-        };
-        updateQS(i, { answer: answerResult, status: "grading" });
-      } catch (err) {
-        updateQS(i, {
-          status: "error",
-          errorMsg: "Answer failed: " + (err as Error).message,
-        });
-        continue;
-      }
+  const stepState = (p: Phase): StepState => {
+    const order: Phase[] = ["tests", "before", "lesson", "after", "done"];
+    const cur = phase ? order.indexOf(phase) : -1;
+    const mine = order.indexOf(p);
+    if (error && phase === p) return "error";
+    if (mine < cur || phase === "done") return "done";
+    if (mine === cur) return running ? "active" : "pending";
+    return "pending";
+  };
 
-      // --- Grade ---
-      try {
-        const gr = await apiPost<GradeResponse>("/api/grade", {
-          question: questions[i].question,
-          keyFacts: questions[i].keyFacts,
-          answer: answerResult.answer,
-        });
-        const gradeResult: GradeResult = {
-          questionId: questions[i].id,
-          pass: gr.pass,
-          reason: gr.reason,
-        };
-        updateQS(i, { grade: gradeResult, status: "done" });
-      } catch (err) {
-        updateQS(i, {
-          status: "error",
-          errorMsg: "Grade failed: " + (err as Error).message,
-        });
-      }
-    }
+  // A hidden question "overlaps" when the lesson repeats one of its key facts. The lesson writer
+  // never saw the hidden questions, so this is coincidence with the docs, not a leak.
+  const overlapFor = (id: string) =>
+    (data.leak?.find((l) => l.questionId === id)?.results ?? []).filter((r) => r.leaked);
+  const overlaps = (id: string) => overlapFor(id).length > 0;
+  const clean = hidden.filter((q) => !overlaps(q.id));
+  const overlapCount = hidden.length - clean.length;
+  const cleanPasses = (which: "before" | "after") => clean.filter((q) => data[which][q.id]?.pass).length;
+  const review = (data.leak ?? []).flatMap((l) => l.results).filter((r) => !r.leaked && r.review);
 
-    setRunStatus("done");
-  }, [url, updateQS]);
-
-  const isRunning = runStatus === "generating" || runStatus === "running";
-  const totalQuestions = questionStates.length || 12;
-  const progressPct =
-    questionStates.length === 0 ? 0 : (totalDone / questionStates.length) * 100;
+  const activeIndex = (which: "before" | "after") => hidden.findIndex((q) => data[which][q.id]?.pass === undefined);
 
   return (
-    <main
-      style={{
-        maxWidth: 760,
-        margin: "0 auto",
-        padding: "3rem 1.5rem",
-        fontFamily: "var(--font-geist-sans), Arial, sans-serif",
-      }}
-    >
-      {/* Header */}
-      <h1
-        style={{
-          fontSize: "1.6rem",
-          fontWeight: 700,
-          marginBottom: "0.4rem",
-          lineHeight: 1.2,
-        }}
-      >
-        First Contact
-      </h1>
-      <p
-        style={{
-          color: "#888",
-          fontSize: "0.9rem",
-          marginBottom: "2rem",
-          lineHeight: 1.5,
-        }}
-      >
-        Paste a documentation URL. The agent reads it, generates 12 test
-        questions, then tries to answer each one and grades itself. Only the
-        hidden half counts toward the final score.
+    <main className={styles.page}>
+      <h1 className={styles.title}>First Contact</h1>
+      <p className={styles.subtitle}>
+        Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
+        other six, then answers the same six again. The score change shows what the lesson is worth.
       </p>
 
-      {/* Input row */}
-      <div style={{ display: "flex", gap: 10, marginBottom: "1.5rem" }}>
+      <form
+        className={styles.form}
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleRun();
+        }}
+      >
         <input
-          type="url"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !isRunning && handleRun()}
+          className={styles.input}
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Documentation URL"
+          aria-invalid={inputError ? true : undefined}
           placeholder="https://docs.example.com/guide"
-          disabled={isRunning}
-          style={{
-            flex: 1,
-            padding: "10px 14px",
-            fontSize: "0.95rem",
-            borderRadius: 8,
-            border: "1px solid #444",
-            background: "#111",
-            color: "#eee",
-            outline: "none",
+          value={input}
+          disabled={running}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setInputError("");
           }}
         />
-        <button
-          onClick={handleRun}
-          disabled={isRunning || !url.trim()}
-          style={{
-            padding: "10px 24px",
-            fontSize: "0.95rem",
-            fontWeight: 600,
-            borderRadius: 8,
-            border: "none",
-            background: isRunning ? "#555" : "#2563eb",
-            color: "#fff",
-            cursor: isRunning ? "not-allowed" : "pointer",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {runStatus === "generating"
-            ? "Generating…"
-            : runStatus === "running"
-            ? "Running…"
-            : "Run"}
+        <button className={styles.button} type="submit" disabled={running || !input.trim()}>
+          {running ? "Running…" : done || error ? "Run again" : "Run"}
         </button>
-      </div>
+      </form>
+      {inputError && (
+        <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
+          {inputError}
+        </p>
+      )}
 
-      {/* Top-level error */}
-      {runStatus === "error" && errorMsg && (
-        <div
-          style={{
-            padding: "12px 16px",
-            borderRadius: 8,
-            background: "#3a1010",
-            border: "1px solid #e44",
-            color: "#f88",
-            marginBottom: "1.5rem",
-            fontSize: "0.9rem",
-          }}
-        >
-          {errorMsg}
+      {error && (
+        <div className={styles.error} role="alert">
+          <div className={styles.errorTitle}>{ERROR_TITLES[error.kind]}</div>
+          <div className={styles.errorBody}>
+            {error.message} <span style={{ opacity: 0.7 }}>(Stopped {PHASE_LABELS[error.phase]}.)</span>
+          </div>
+          <div className={styles.errorActions}>
+            {error.kind !== "url" && (
+              <button type="button" className={styles.button} onClick={() => void execute()}>
+                Retry
+              </button>
+            )}
+            <button type="button" className={styles.linkButton} onClick={startOver}>
+              Start over
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Progress */}
-      {(runStatus === "running" || runStatus === "generating") && (
-        <div style={{ marginBottom: "1.5rem" }}>
-          <div
-            style={{
-              height: 6,
-              borderRadius: 3,
-              background: "#222",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                height: "100%",
-                width: `${runStatus === "generating" ? 5 : progressPct}%`,
-                background: "#2563eb",
-                transition: "width 0.3s ease",
-              }}
+      {notice && (
+        <div className={styles.notice} role="status">
+          {notice}
+        </div>
+      )}
+
+      {started && (
+        <section className={styles.card} aria-label="Progress">
+          <div className={styles.cardTitle}>Progress</div>
+          <ol className={styles.steps}>
+            <Step state={stepState("tests")} label="Writing 12 test questions" />
+            <Step
+              state={stepState("before")}
+              label="Answering the hidden questions, no lesson"
+              count={hidden.length ? `${count("before")}/${hidden.length}` : undefined}
             />
+            <Step state={stepState("lesson")} label="Writing the lesson" />
+            <Step
+              state={stepState("after")}
+              label="Answering the hidden questions, with the lesson"
+              count={hidden.length ? `${count("after")}/${hidden.length}` : undefined}
+            />
+          </ol>
+          <div
+            className={styles.bar}
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+          >
+            <div className={styles.barFill} style={{ width: `${Math.max(done ? 1 : progress, 0.03) * 100}%` }} />
           </div>
-          <p style={{ fontSize: "0.78rem", color: "#888", marginTop: 6 }}>
-            {runStatus === "generating"
-              ? "Generating questions from docs…"
-              : `Answering question ${Math.min(currentIndex + 1, totalQuestions)} of ${totalQuestions}`}
-          </p>
-        </div>
+        </section>
       )}
 
-      {/* Question list */}
-      {questionStates.length > 0 && (
-        <div style={{ marginBottom: "2rem" }}>
-          {questionStates.map((qs, i) => (
-            <QuestionRow key={qs.question.id} qs={qs} index={i} />
-          ))}
-        </div>
+      {done && hidden.length > 0 && (
+        <section className={`${styles.card} ${styles.score}`} aria-label="Score">
+          <div className={styles.scoreLabel}>Clean score (hidden questions with no overlap)</div>
+          {clean.length > 0 ? (
+            <>
+              <div className={styles.scoreRow}>
+                <span className={`${styles.scoreNum} ${styles.scoreBefore}`}>
+                  {cleanPasses("before")}/{clean.length}
+                </span>
+                <span className={styles.scoreArrow} aria-label="to">
+                  →
+                </span>
+                <span className={`${styles.scoreNum} ${styles.scoreAfter}`}>
+                  {cleanPasses("after")}/{clean.length}
+                </span>
+              </div>
+              <div className={styles.scoreNote}>before the lesson → after the lesson</div>
+            </>
+          ) : (
+            <div className={styles.scoreNote}>Every hidden question overlaps with the lesson, so there is no clean score.</div>
+          )}
+          <div className={styles.fullScore}>
+            All {hidden.length} hidden questions: {passes("before")}/{hidden.length} → {passes("after")}/{hidden.length}
+            {overlapCount > 0 ? ` (${overlapCount} overlap)` : ""}
+          </div>
+        </section>
       )}
 
-      {/* Final score */}
-      {runStatus === "done" && hiddenTotal > 0 && (
-        <div
-          style={{
-            padding: "20px 24px",
-            borderRadius: 12,
-            border: "1px solid #2563eb",
-            background: "rgba(37,99,235,0.08)",
-          }}
-        >
-          <div style={{ fontSize: "0.8rem", color: "#888", marginBottom: 4 }}>
-            Hidden half score
+      {hidden.length > 0 && (
+        <section className={styles.card} aria-label="Questions">
+          <div className={styles.cardTitle}>Hidden questions</div>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Question</th>
+                  <th className={styles.colResult}>Before</th>
+                  <th className={styles.colResult}>After</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hidden.map((q, i) => (
+                  <tr key={q.id}>
+                    <td>
+                      <span className={styles.qType}>
+                        {q.type}
+                        {overlaps(q.id) && <span className={styles.overlapTag}>Overlap</span>}
+                      </span>
+                      {q.question}
+                      {overlapFor(q.id).map((r) => (
+                        <span key={r.fact} className={styles.matchNote}>
+                          Fact: {r.fact}
+                          <br />
+                          Lesson line: {r.lessonLine ?? "(no single line matches)"}
+                        </span>
+                      ))}
+                    </td>
+                    <td className={styles.colResult} title={data.before[q.id]?.reason}>
+                      <Pill
+                        result={data.before[q.id]}
+                        pending={running && phase === "before" && activeIndex("before") === i ? "active" : "wait"}
+                      />
+                    </td>
+                    <td className={styles.colResult} title={data.after[q.id]?.reason}>
+                      <Pill
+                        result={data.after[q.id]}
+                        pending={running && phase === "after" && activeIndex("after") === i ? "active" : "wait"}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <div style={{ fontSize: "2.5rem", fontWeight: 800, lineHeight: 1 }}>
-            {hiddenPassed}
-            <span style={{ fontSize: "1.5rem", color: "#888" }}>
-              &nbsp;/ {hiddenTotal}
+        </section>
+      )}
+
+      {data.lesson !== undefined && (
+        <section className={styles.card} aria-label="Lesson">
+          <div className={styles.cardHead}>
+            <div className={styles.cardTitle}>Lesson ({data.lesson.length} characters)</div>
+            <CopyButton text={data.lesson} />
+          </div>
+          <pre className={styles.lesson}>{data.lesson}</pre>
+        </section>
+      )}
+
+      {data.leak && (
+        <section className={styles.card} aria-label="Overlap check">
+          <div className={styles.cardHead}>
+            <div className={styles.cardTitle}>Overlap check</div>
+            <span
+              className={styles.leakBadge}
+              style={{
+                color: overlapCount ? "var(--warn)" : "var(--pass)",
+                background: overlapCount ? "var(--warn-bg)" : "var(--pass-bg)",
+              }}
+            >
+              {overlapCount === 0
+                ? "No overlap"
+                : `${overlapCount} ${overlapCount === 1 ? "question overlaps" : "questions overlap"} with the lesson`}
             </span>
           </div>
-          <div style={{ fontSize: "0.85rem", color: "#888", marginTop: 8 }}>
-            {Math.round((hiddenPassed / hiddenTotal) * 100)}% pass rate on the{" "}
-            {hiddenTotal} hidden questions. Lesson half not scored.
-          </div>
-        </div>
+          <p className={styles.leakText}>
+            The lesson writer never saw the hidden questions, so overlap is the docs and the lesson covering the
+            same facts, not a leak.
+            {review.length > 0 &&
+              ` ${review.length} other ${review.length === 1 ? "fact shares" : "facts share"} many words with the lesson (not counted as overlap).`}
+          </p>
+        </section>
       )}
     </main>
   );
