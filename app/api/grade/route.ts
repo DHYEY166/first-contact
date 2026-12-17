@@ -52,8 +52,10 @@ You will be given a question, a list of key facts a correct answer must address,
 Decide whether the answer is a PASS or FAIL.
 
 Rules:
-- PASS if the answer addresses all key facts, even briefly or in different words.
-- FAIL if one or more key facts are missing or directly contradicted.
+- Check each key fact one at a time. A fact counts only if the answer states it, in any wording.
+- PASS only if every key fact is stated and nothing in the answer contradicts them.
+- Extra correct detail is neutral. It never causes a FAIL and never makes up for a missing fact.
+- In the reason, name any missing or contradicted fact.
 - Give the verdict and a one-sentence reason.`,
         prompt: `Question: ${question}
 
@@ -62,7 +64,7 @@ ${factsBlock}
 
 Candidate answer: ${answer}`,
         maxOutputTokens: 256,
-        temperature: 0.1,
+        temperature: 0,
         timeoutMs: ms,
       });
       return Response.json({ pass: verdict.pass, reason: verdict.reason });
