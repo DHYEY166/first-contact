@@ -21,7 +21,9 @@ import type {
 } from "@/types";
 import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
 import { useSession } from "@/lib/use-session";
+import { exportReportFromRun } from "@/lib/export-report";
 import AuthBar from "./components/AuthBar";
+import ExportBar from "./components/ExportBar";
 import RunCostCard from "./components/RunCostCard";
 import SaveRun from "./components/SaveRun";
 import styles from "./page.module.css";
@@ -851,6 +853,7 @@ export default function Home() {
             <div className={styles.cardTitle}>Lesson ({data.lesson.length} characters)</div>
             <CopyButton text={data.lesson} />
           </div>
+          {done && exportReportFromRun(data) && <ExportBar report={exportReportFromRun(data)!} />}
           <pre className={styles.lesson}>{data.lesson}</pre>
         </section>
       )}

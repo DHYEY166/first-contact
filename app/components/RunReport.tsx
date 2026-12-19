@@ -1,5 +1,7 @@
 import type { LeakResult } from "@/lib/leak-check.mjs";
 import { questionResults, readReportMeta, type QResult, type SavedRun } from "@/lib/saved-run";
+import { exportReportFromSaved } from "@/lib/export-report";
+import ExportBar from "./ExportBar";
 import RunCostCard from "./RunCostCard";
 import styles from "../page.module.css";
 import account from "../account.module.css";
@@ -122,6 +124,7 @@ export default function RunReport({ run }: { run: SavedRun }) {
 
       <section className={styles.card} aria-label="Lesson">
         <div className={styles.cardTitle}>Lesson ({run.lesson.length} characters)</div>
+        <ExportBar report={exportReportFromSaved(run)} />
         <pre className={styles.lesson}>{run.lesson}</pre>
       </section>
 
