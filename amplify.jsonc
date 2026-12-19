@@ -13,7 +13,9 @@
     "auth": {
       "appName": "First Contact",
       "emailAndPassword": {
-        "enabled": true
+        "enabled": true,
+        "requireEmailVerification": true,
+        "minPasswordLength": 8
       }
     }
   }
