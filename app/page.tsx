@@ -22,6 +22,8 @@ import type {
 import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
 import { useSession } from "@/lib/use-session";
 import { exportReportFromRun } from "@/lib/export-report";
+import Link from "next/link";
+import { SAMPLE_REPORTS } from "@/lib/sample-reports";
 import AuthBar from "./components/AuthBar";
 import ExportBar from "./components/ExportBar";
 import RunCostCard from "./components/RunCostCard";
@@ -296,6 +298,11 @@ export default function Home() {
     setData(dataRef.current);
   }, []);
 
+  // /?url=https://... prefills the URL input once on load. Anything that is not http(s) is ignored.
+  useEffect(() => {
+    const u = new URLSearchParams(window.location.search).get("url")?.trim();
+    if (u && /^https?:\/\//i.test(u)) setInput((cur) => cur || u);
+  }, []);
   // A finished run kept in this tab (for example while signing in) comes back on load.
   useEffect(() => {
     const pending = readPendingRun();
@@ -687,6 +694,22 @@ export default function Home() {
         </p>
       )}
 
+      {!started && !running && (
+        <section className={styles.samples} aria-label="Sample reports">
+          <h2 className={styles.samplesTitle}>Or explore an instant sample report</h2>
+          <div className={styles.sampleGrid}>
+            {SAMPLE_REPORTS.map((s) => (
+              <Link key={s.slug} href={`/samples/${s.slug}`} className={styles.sampleCard}>
+                <span className={styles.sampleCardTitle}>{s.title}</span>
+                <span className={styles.sampleCardDomain}>{s.domain}</span>
+                <span className={styles.sampleScore} aria-label={`Clean score ${s.score.before} of ${s.score.total} before, ${s.score.after} of ${s.score.total} after`}>
+                  {s.score.before}/{s.score.total} → {s.score.after}/{s.score.total}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
       {error && (
         <div className={styles.error} role="alert">
           <div className={styles.errorTitle}>{ERROR_TITLES[error.kind]}</div>

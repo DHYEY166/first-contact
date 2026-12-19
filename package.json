@@ -13,7 +13,8 @@
     "test:password": "node --test scripts/password-rules.test.mjs",
     "test:byok": "node --test scripts/byok.test.mjs",
     "test:quota": "node --test scripts/quota.test.mjs",
-    "test:exports": "node --test scripts/exports.test.mjs"
+    "test:exports": "node --test scripts/exports.test.mjs",
+    "test:samples": "node --test scripts/samples.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",
