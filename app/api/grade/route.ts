@@ -2,6 +2,7 @@ import { z } from "zod";
 import { generateStructured, isThrottle, isTimeout } from "@/lib/structured";
 import { readPayload } from "@/lib/payload";
 import { UsageMeter } from "@/lib/bedrock";
+import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 
 export const maxDuration = 60;
@@ -17,6 +18,9 @@ const VerdictSchema = z.object({
 export async function POST(request: Request): Promise<Response> {
   const parsed = await readPayload(request);
   if (!parsed.ok) return parsed.response;
+  const resolved = resolveLlm(request);
+  if (!resolved.ok) return resolved.response;
+  const { llm } = resolved;
   const { question, keyFacts, answer } = parsed.data as {
     question?: unknown;
     keyFacts?: unknown;
@@ -67,12 +71,15 @@ ${factsBlock}
 
 Candidate answer: ${answer}`,
         maxOutputTokens: 256,
-        temperature: 0,
+        temperature: llm.temperature(0),
         timeoutMs: ms,
         meter,
+        model: llm.model,
       });
-      return Response.json({ pass: verdict.pass, reason: verdict.reason, usage: buildUsage("haiku-4-5", meter) });
+      return Response.json({ pass: verdict.pass, reason: verdict.reason, usage: buildUsage("haiku-4-5", meter, llm) });
     } catch (err) {
+      const rejected = byokFatalResponse(err);
+      if (rejected) return rejected;
       lastError = (err as Error).message ?? "Unknown error";
       if (isThrottle(err)) return Response.json({ error: lastError }, { status: 502 });
       if (isTimeout(err)) return Response.json({ error: "Grader timed out" }, { status: 504 });

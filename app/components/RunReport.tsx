@@ -54,7 +54,7 @@ export default function RunReport({ run }: { run: SavedRun }) {
         </div>
       </section>
 
-      <RunCostCard agentModel={meta.agentModel} runCost={meta.runCost} />
+      <RunCostCard agentModel={meta.agentModel} byok={meta.byok} runCost={meta.runCost} />
       <section className={styles.card} aria-label="Hidden questions">
         <div className={styles.cardTitle}>Hidden questions</div>
         <div className={styles.tableWrap}>

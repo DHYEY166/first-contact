@@ -10,10 +10,13 @@
     "test:trim": "node --test scripts/lesson-trim.test.mjs",
     "test:cost": "node --test scripts/cost.test.mjs",
     "test:domain": "node --test scripts/domain-match.test.mjs",
-    "test:password": "node --test scripts/password-rules.test.mjs"
+    "test:password": "node --test scripts/password-rules.test.mjs",
+    "test:byok": "node --test scripts/byok.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/openai": "^4.0.134",
     "@aws-amplifygen3/auth-js": "^1.0.0",
     "@aws-amplifygen3/backend-client-js": "^1.0.0",
     "@aws-amplifygen3/db-js": "^1.0.0",

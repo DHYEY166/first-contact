@@ -1,15 +1,24 @@
 import type { ModelKey } from "@/lib/cost.mjs";
-
+import type { ByokProvider } from "@/lib/byok.mjs";
 export type { ModelKey };
-
 // Real Bedrock token usage and exact cost of one API call, returned by every LLM route
-export interface Usage {
+export interface HostedUsage {
   modelKey: ModelKey;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  billing?: undefined;
 }
-
+// Real token usage of one BYOK call. There is no dollar figure: the provider bills the caller's own key.
+export interface ByokUsage {
+  modelKey: string; // the model ID the caller chose
+  provider: ByokProvider;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: null;
+  billing: "byok";
+}
+export type Usage = HostedUsage | ByokUsage;
 export type StartMode = "page" | "home";
 
 export type QuestionType = "setup" | "everyday" | "config" | "errors" | "limits" | "trap";

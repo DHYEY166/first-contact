@@ -1,6 +1,7 @@
 // Shapes and helpers for saved runs. Pure code: safe in client and server components.
 import type { LeakResult } from "@/lib/leak-check.mjs";
 import { resolveCuratedModel, type ModelKey } from "@/lib/cost.mjs";
+import { isByokProvider, parseModelId, type ByokInfo } from "@/lib/byok.mjs";
 import type { Question, Usage } from "@/types";
 
 export interface QResult {
@@ -9,9 +10,9 @@ export interface QResult {
   reason?: string;
 }
 
-/** Exact token and cost totals across every API call in a run. */
+/** Exact token and cost totals across every API call in a run. costUsd is null for BYOK runs (billed to the caller's key). */
 export interface RunCost {
-  costUsd: number;
+  costUsd: number | null;
   inputTokens: number;
   outputTokens: number;
 }
@@ -19,14 +20,16 @@ export interface RunCost {
 /** The report_json extras of a saved run. Older saved runs do not have them. */
 export interface ReportMeta {
   agentModel?: ModelKey;
+  /** Provider and model ID of a BYOK run. Never the key. */
+  byok?: ByokInfo;
   runCost?: RunCost;
 }
 
 /** Adds one call's usage to a run total. Cost is rounded to 1e-8 USD, the exact unit of the rate math. */
 export function addUsage(total: RunCost | undefined, u: Usage): RunCost {
-  const t = total ?? { costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  const t: RunCost = total ?? { costUsd: u.costUsd === null ? null : 0, inputTokens: 0, outputTokens: 0 };
   return {
-    costUsd: Math.round((t.costUsd + u.costUsd) * 1e8) / 1e8,
+    costUsd: t.costUsd === null || u.costUsd === null ? null : Math.round((t.costUsd + u.costUsd) * 1e8) / 1e8,
     inputTokens: t.inputTokens + u.inputTokens,
     outputTokens: t.outputTokens + u.outputTokens,
   };
@@ -41,16 +44,20 @@ const isCount = (n: unknown): n is number => typeof n === "number" && Number.isF
 /** Reads agentModel and runCost out of a saved run. Missing or malformed data gives an empty result. */
 export function readReportMeta(beforeResults: unknown): ReportMeta {
   const raw = (beforeResults as Record<string, unknown> | null | undefined)?.[REPORT_KEY] as
-    | { agentModel?: unknown; runCost?: Partial<Record<keyof RunCost, unknown>> }
+    | { agentModel?: unknown; byok?: { provider?: unknown; modelId?: unknown }; runCost?: Partial<Record<keyof RunCost, unknown>> }
     | undefined;
   if (!raw || typeof raw !== "object") return {};
   const meta: ReportMeta = {};
   if (typeof raw.agentModel === "string" && resolveCuratedModel(raw.agentModel)) {
     meta.agentModel = raw.agentModel as ModelKey;
   }
+  const b = raw.byok;
+  if (b && typeof b === "object" && isByokProvider(b.provider) && parseModelId(b.modelId)) {
+    meta.byok = { provider: b.provider, modelId: parseModelId(b.modelId)! };
+  }
   const c = raw.runCost;
-  if (c && isCount(c.costUsd) && isCount(c.inputTokens) && isCount(c.outputTokens)) {
-    meta.runCost = { costUsd: c.costUsd, inputTokens: c.inputTokens, outputTokens: c.outputTokens };
+  if (c && (isCount(c.costUsd) || (meta.byok && c.costUsd === null)) && isCount(c.inputTokens) && isCount(c.outputTokens)) {
+    meta.runCost = { costUsd: c.costUsd as number | null, inputTokens: c.inputTokens, outputTokens: c.outputTokens };
   }
   return meta;
 }
@@ -70,6 +77,8 @@ export interface RunData {
   lesson?: string;
   /** Curated model that answered the hidden questions. */
   agentModel?: ModelKey;
+  /** Provider and model ID when the run used the caller's own key. The key itself is never kept here. */
+  byok?: ByokInfo;
   /** Totals over every API call of this run. */
   runCost?: RunCost;
   /** Overlap check per hidden question: which key facts the lesson repeats. */
@@ -81,7 +90,7 @@ export interface RunInsert {
   id: string;
   docs_url: string;
   questions: Question[];
-  /** Question results, plus the reserved REPORT_KEY entry holding agentModel and runCost. */
+  /** Question results, plus the reserved REPORT_KEY entry holding agentModel (or byok provider and model ID) and runCost. */
   before_results: Record<string, unknown>;
   after_results: Record<string, QResult>;
   lesson: string;
@@ -157,7 +166,9 @@ export function buildInsert(d: RunData, id: string): RunInsert | null {
     questions: cleanDeep(d.questions!),
     before_results: {
       ...cleanDeep(d.before),
-      ...(d.agentModel || d.runCost ? { [REPORT_KEY]: { agentModel: d.agentModel, runCost: d.runCost } } : {}),
+      ...(d.agentModel || d.byok || d.runCost
+        ? { [REPORT_KEY]: { agentModel: d.agentModel, byok: d.byok, runCost: d.runCost } }
+        : {}),
     },
     after_results: cleanDeep(d.after),
     lesson: cleanText(d.lesson!),

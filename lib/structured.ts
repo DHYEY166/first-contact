@@ -1,5 +1,5 @@
 // Server-side only. Structured model calls with schema validation and bad-output logging.
-import { generateText, NoObjectGeneratedError, Output } from "ai";
+import { generateText, NoObjectGeneratedError, Output, type LanguageModel } from "ai";
 import type { z } from "zod";
 import { getModel, type UsageMeter } from "@/lib/bedrock";
 
@@ -41,15 +41,17 @@ export async function generateStructured<S extends z.ZodType>(opts: {
   system: string;
   prompt: string;
   maxOutputTokens: number;
-  temperature: number;
+  temperature: number | undefined; // undefined omits it, for models that reject sampling parameters
   timeoutMs: number;
   /** Receives the real token usage of this call, also when the reply is rejected. */
   meter?: UsageMeter;
   modelId?: string;
+  /** A ready model (for example a BYOK one). Takes precedence over modelId. */
+  model?: LanguageModel;
 }): Promise<z.infer<S>> {
   try {
     const result = await generateText({
-      model: getModel(opts.modelId),
+      model: opts.model ?? getModel(opts.modelId),
       output: Output.object({ schema: opts.schema }),
       instructions: opts.system,
       prompt: opts.prompt,

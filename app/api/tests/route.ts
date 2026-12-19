@@ -3,6 +3,7 @@ import { fetchDocsSafe } from "@/lib/url-guard";
 import { readPayload } from "@/lib/payload";
 import { generateStructured, logBadOutput } from "@/lib/structured";
 import { UsageMeter } from "@/lib/bedrock";
+import { byokFatalResponse, resolveLlm, type Llm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import type { Question, QuestionType } from "@/types";
 
@@ -62,7 +63,7 @@ Judge ONLY that. Do not judge wording, style, redundancy between facts, or wheth
 Return one result per item, using the item's number.`;
 
 /** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
-async function keepAligned(meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
+async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
   const items = candidates
     .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f) => `- ${f}`).join("\n")}`)
     .join("\n\n");
@@ -72,9 +73,10 @@ async function keepAligned(meter: UsageMeter, deadline: number, candidates: RawQ
     system: VERIFY_SYSTEM,
     prompt: items,
     maxOutputTokens: 1500,
-    temperature: 0,
+    temperature: llm.temperature(0),
     timeoutMs: callTimeout(deadline),
     meter,
+    model: llm.model,
   });
   const verdict = new Map(results.map((r) => [r.i, r]));
   return candidates.filter((q, i) => {
@@ -125,7 +127,7 @@ Rules:
 - Questions must be answerable from the documentation text.`;
 
 /** Builds a full set of 6 types x 2 questions. Later tries ask only for what is still missing. */
-async function buildQuestionSet(meter: UsageMeter, deadline: number, docText: string): Promise<RawQuestion[]> {
+async function buildQuestionSet(llm: Llm, meter: UsageMeter, deadline: number, docText: string): Promise<RawQuestion[]> {
   const accepted: RawQuestion[] = [];
   const seenFacts = new Set<string>();
   const seenQuestions = new Set<string>();
@@ -163,9 +165,10 @@ async function buildQuestionSet(meter: UsageMeter, deadline: number, docText: st
         system: GENERATE_SYSTEM,
         prompt: `Questions to write:\n${request}${have}${avoid}\n\nDocumentation text:\n\n${docText}`,
         maxOutputTokens: 3500,
-        temperature: 0.3,
+        temperature: llm.temperature(0.3),
         timeoutMs: callTimeout(tryDeadline),
         meter,
+        model: llm.model,
       });
 
       // Take only what is needed per type (plus spares on top-ups), and drop malformed or duplicated items.
@@ -200,7 +203,7 @@ async function buildQuestionSet(meter: UsageMeter, deadline: number, docText: st
       }
 
       const stillNeed = { ...need };
-      for (const q of await keepAligned(meter, tryDeadline, fresh)) {
+      for (const q of await keepAligned(llm, meter, tryDeadline, fresh)) {
         if (stillNeed[q.type] <= 0) continue; // a spare that is not needed
         stillNeed[q.type]--;
         accepted.push(q);
@@ -211,6 +214,7 @@ async function buildQuestionSet(meter: UsageMeter, deadline: number, docText: st
         if (!accepted.includes(q) && stillNeed[q.type] > 0) rejected.push(`[${q.type}] ${q.question} (facts: ${q.keyFacts.join("; ")})`);
       }
     } catch (err) {
+      if (byokFatalResponse(err)) throw err; // a rejected key or unknown model will not work on a retry
       lastError = (err as Error).message;
       console.error(JSON.stringify({ tag: "tests-try-failed", attempt, error: lastError.slice(0, 500) }));
     }
@@ -234,6 +238,9 @@ export async function POST(request: Request): Promise<Response> {
 
   const parsed = await readPayload(request);
   if (!parsed.ok) return parsed.response;
+  const resolved = resolveLlm(request);
+  if (!resolved.ok) return resolved.response;
+  const { llm } = resolved;
   const url = parsed.data.url;
   if (typeof url !== "string" || !url.trim()) {
     return Response.json({ error: "Missing url" }, { status: 400 });
@@ -249,9 +256,11 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const questions = splitIntoHalves(await buildQuestionSet(meter, deadline, text));
-    return Response.json({ questions, domain, usage: buildUsage("haiku-4-5", meter) });
+    const questions = splitIntoHalves(await buildQuestionSet(llm, meter, deadline, text));
+    return Response.json({ questions, domain, usage: buildUsage("haiku-4-5", meter, llm) });
   } catch (err) {
+    const rejected = byokFatalResponse(err);
+    if (rejected) return rejected;
     return Response.json(
       { error: (err as Error).message },
       { status: 502 }

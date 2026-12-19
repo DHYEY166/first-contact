@@ -1,6 +1,7 @@
 import { generateText, tool, isStepCount } from "ai";
 import { z } from "zod";
-import { UsageMeter, getModel } from "@/lib/bedrock";
+import { UsageMeter } from "@/lib/bedrock";
+import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { bedrockModelIdFor, resolveCuratedModel } from "@/lib/cost.mjs";
 import { buildUsage } from "@/lib/usage";
 import { readPayload } from "@/lib/payload";
@@ -47,12 +48,16 @@ export async function POST(request: Request): Promise<Response> {
   if (rawLesson !== undefined && typeof rawLesson !== "string") {
     return Response.json({ error: "lesson must be a string" }, { status: 400 });
   }
-  // Strict allowlist: only curated keys are accepted, never a model ID from the client.
+  // BYOK headers choose the caller's own provider and model. Without them, the hosted path applies:
+  // a strict allowlist where only curated keys are accepted, never a model ID from the client.
   const curated = resolveCuratedModel(rawModelKey);
-  if (!curated) {
+  const resolved = resolveLlm(request, curated ? bedrockModelIdFor(curated, process.env) : undefined);
+  if (!resolved.ok) return resolved.response;
+  const { llm } = resolved;
+  if (!llm.byok && !curated) {
     return Response.json({ error: "Unknown modelKey" }, { status: 400 });
   }
-  const agentModel = getModel(bedrockModelIdFor(curated, process.env));
+  const agentModel = llm.model;
   const meter = new UsageMeter();
   const startMode: StartMode = rawMode ?? "page";
   const lesson = rawLesson?.trim().slice(0, MAX_LESSON_CHARS) ?? "";
@@ -172,7 +177,7 @@ You cannot fetch any more pages. Answer now, using only the pages you have alrea
           : undefined,
       stopWhen: isStepCount(MAX_STEPS),
       maxOutputTokens: 1024,
-      temperature: 0.1,
+      temperature: llm.temperature(0.1),
       abortSignal: AbortSignal.timeout(timeoutMs),
       timeout: { totalMs: timeoutMs },
     });
@@ -198,17 +203,19 @@ You cannot fetch any more pages. Answer now, using only the pages you have alrea
       if (ms < MIN_RETRY_MS) break;
       try {
         const out = await runOnce(ms);
-        if (out.answer.trim()) return Response.json({ ...out, usage: buildUsage(curated.key, meter) });
+        if (out.answer.trim()) return Response.json({ ...out, usage: buildUsage(curated?.key ?? "haiku-4-5", meter, llm) });
         logBadOutput(`answer#${attempt}`, "empty answer", out.answer, { pagesRead: out.pagesRead.length });
         lastError = new Error("Agent returned an empty answer");
       } catch (err) {
-        if (isTimeout(err) || isThrottle(err)) throw err;
+        if (isTimeout(err) || isThrottle(err) || byokFatalResponse(err)) throw err;
         logBadOutput(`answer#${attempt}`, (err as Error).message ?? "error", undefined);
         lastError = err;
       }
     }
     throw lastError ?? new Error("Agent ran out of time");
   } catch (err) {
+    const rejected = byokFatalResponse(err);
+    if (rejected) return rejected;
     const msg = (err as Error).message ?? "Unknown error";
     if ((err as Error).name === "TimeoutError" || /abort|timeout/i.test(msg)) {
       return Response.json({ error: "Agent timed out (45 s limit)" }, { status: 504 });

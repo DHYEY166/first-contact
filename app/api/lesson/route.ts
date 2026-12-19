@@ -1,5 +1,6 @@
 import { generateText } from "ai";
-import { UsageMeter, model } from "@/lib/bedrock";
+import { UsageMeter } from "@/lib/bedrock";
+import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { readPayload } from "@/lib/payload";
 import { fetchPageForAgent } from "@/lib/url-guard";
@@ -65,6 +66,9 @@ function urlProblems(lesson: string, allowedUrls: Set<string>): string[] {
 export async function POST(request: Request): Promise<Response> {
   const parsed = await readPayload(request);
   if (!parsed.ok) return parsed.response;
+  const resolved = resolveLlm(request);
+  if (!resolved.ok) return resolved.response;
+  const { llm } = resolved;
   const { url, questions } = parsed.data as { url?: unknown; questions?: unknown };
   if (typeof url !== "string" || !url.trim()) {
     return Response.json({ error: "Missing url" }, { status: 400 });
@@ -99,7 +103,7 @@ Practice questions:
 ${practice}`;
   const abort = AbortSignal.timeout(ROUTE_BUDGET_MS); // three drafts must fit inside maxDuration
   const meter = new UsageMeter();
-  const usage = () => buildUsage("haiku-4-5", meter);
+  const usage = () => buildUsage("haiku-4-5", meter, llm);
   let feedback = "";
   let lesson = "";
   let urlIssues: string[] = [];
@@ -108,13 +112,13 @@ ${practice}`;
     // hard limit or cites an unknown URL. Over-length is never an error: see the trim below.
     for (let attempt = 0; attempt <= MAX_LENGTH_RETRIES; attempt++) {
       const result = await generateText({
-        model,
+        model: llm.model,
         instructions: SYSTEM,
         prompt: feedback
           ? `${basePrompt}\n\nYour previous draft was rejected: ${feedback}. Write it again.`
           : basePrompt,
         maxOutputTokens: 800,
-        temperature: 0.2,
+        temperature: llm.temperature(0.2),
         abortSignal: abort,
         timeout: { totalMs: BEDROCK_TIMEOUT_MS },
       });
@@ -139,6 +143,8 @@ ${practice}`;
     }
     return Response.json({ lesson, usage: usage() });
   } catch (err) {
+    const rejected = byokFatalResponse(err);
+    if (rejected) return rejected;
     const msg = (err as Error).message ?? "Unknown error";
     // Out of time on a redraft: a usable earlier draft beats an error.
     if (lesson && urlIssues.length === 0 && /abort|timeout/i.test(`${(err as Error).name} ${msg}`)) {

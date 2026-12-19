@@ -2,6 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CURATED_MODELS, DEFAULT_MODEL_KEY, formatRates, type ModelKey } from "@/lib/cost.mjs";
+import {
+  BYOK_HEADERS,
+  BYOK_MODEL_PRESETS,
+  BYOK_PROVIDERS,
+  BYOK_PROVIDER_LABELS,
+  parseModelId,
+  type ByokProvider,
+} from "@/lib/byok.mjs";
 import { leakCheck, type LeakResult } from "@/lib/leak-check.mjs";
 import type {
   AnswerResponse,
@@ -20,7 +28,9 @@ import styles from "./page.module.css";
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type Phase = "tests" | "before" | "lesson" | "after" | "done";
-type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "other";
+type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "auth" | "other";
+type Mode = "hosted" | "byok";
+const CUSTOM_MODEL = "__custom__";
 
 interface RunError {
   kind: ErrorKind;
@@ -51,12 +61,12 @@ const THROTTLE_RE = /too many requests|throttl|rate exceeded|rate limit/i;
 const MAX_THROTTLE_RETRIES = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function postOnce<T>(path: string, body: unknown): Promise<T> {
+async function postOnce<T>(path: string, body: unknown, extraHeaders: Record<string, string>): Promise<T> {
   let resp: Response;
   try {
     resp = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...extraHeaders },
       body: JSON.stringify({ payload: toBase64(JSON.stringify(body)) }),
       signal: AbortSignal.timeout(100_000),
     });
@@ -76,6 +86,9 @@ async function postOnce<T>(path: string, body: unknown): Promise<T> {
   if (resp.ok && data) return data as T;
 
   const message = data?.error ?? `HTTP ${resp.status}`;
+  if (resp.status === 401 && extraHeaders[BYOK_HEADERS.apiKey]) {
+    throw new ApiError(message, "auth", resp.status);
+  }
   if (resp.status === 429 || THROTTLE_RE.test(message)) {
     throw new ApiError(message, "throttled", resp.status);
   }
@@ -91,15 +104,16 @@ async function postOnce<T>(path: string, body: unknown): Promise<T> {
   throw new ApiError(message, "other", resp.status);
 }
 
-/** Posts one request. Backs off and retries a few times when Bedrock throttles. */
+/** Posts one request. Backs off and retries a few times when the model provider throttles. */
 async function post<T>(
   path: string,
   body: unknown,
-  onNotice: (msg: string) => void
+  onNotice: (msg: string) => void,
+  extraHeaders: Record<string, string> = {}
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const result = await postOnce<T>(path, body);
+      const result = await postOnce<T>(path, body, extraHeaders);
       onNotice("");
       return result;
     } catch (err) {
@@ -111,7 +125,7 @@ async function post<T>(
       const wait = 4 * (attempt + 1);
       for (let s = wait; s > 0; s--) {
         onNotice(
-          `Bedrock is throttling requests. Retrying in ${s}s (retry ${attempt + 1} of ${MAX_THROTTLE_RETRIES}).`
+          `${extraHeaders[BYOK_HEADERS.apiKey] ? "Your model provider is" : "Bedrock is"} throttling requests. Retrying in ${s}s (retry ${attempt + 1} of ${MAX_THROTTLE_RETRIES}).`
         );
         await sleep(1000);
       }
@@ -142,7 +156,8 @@ function normalizeUrl(input: string): { url?: string; error?: string } {
 const ERROR_TITLES: Record<ErrorKind, string> = {
   url: "That URL was rejected",
   fetch: "Could not fetch the docs",
-  throttled: "Bedrock is throttling requests",
+  throttled: "The model provider is throttling requests",
+  auth: "Your API key was rejected",
   timeout: "A request timed out",
   network: "Network problem",
   other: "Something went wrong",
@@ -224,6 +239,16 @@ export default function Home() {
   const [inputError, setInputError] = useState("");
   const [notice, setNotice] = useState("");
   const [modelKey, setModelKey] = useState<ModelKey>(DEFAULT_MODEL_KEY);
+  // Bring your own key. The key lives only in this component's memory: no storage, cookie or URL.
+  const [mode, setMode] = useState<Mode>("hosted");
+  const [provider, setProvider] = useState<ByokProvider>("anthropic");
+  const [preset, setPreset] = useState<string>(BYOK_MODEL_PRESETS.anthropic[0]);
+  const [customModel, setCustomModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const apiKeyRef = useRef("");
+  useEffect(() => {
+    apiKeyRef.current = apiKey;
+  }, [apiKey]);
 
   // The ref is the source of truth so a retry resumes from what already finished.
   const dataRef = useRef<RunData>(EMPTY);
@@ -255,6 +280,18 @@ export default function Home() {
     setError(null);
     const url = dataRef.current.url;
     const agentModel = dataRef.current.agentModel ?? DEFAULT_MODEL_KEY;
+    // BYOK runs send provider, model and key as headers on every call. The key comes from memory only.
+    const byokInfo = dataRef.current.byok;
+    const callHeaders = (): Record<string, string> => {
+      if (!byokInfo) return {};
+      if (!apiKeyRef.current.trim()) throw new ApiError("Enter your API key to continue.", "auth");
+      return {
+        [BYOK_HEADERS.provider]: byokInfo.provider,
+        [BYOK_HEADERS.model]: byokInfo.modelId,
+        [BYOK_HEADERS.apiKey]: apiKeyRef.current.trim(),
+      };
+    };
+    const call = <T,>(path: string, body: unknown) => post<T>(path, body, setNotice, callHeaders());
     const track = (u: Usage | undefined) => {
       if (u) patch((d) => ({ ...d, runCost: addUsage(d.runCost, u) }));
     };
@@ -267,20 +304,18 @@ export default function Home() {
         if (dataRef.current[which][q.id]?.pass !== undefined) continue;
         let answer = dataRef.current[which][q.id]?.answer;
         if (answer === undefined) {
-          const a = await post<AnswerResponse>(
-            "/api/answer",
-            { question: q.question, url, startMode: "home", modelKey: agentModel, ...(lesson ? { lesson } : {}) },
-            setNotice
-          );
+          const a = await call<AnswerResponse>("/api/answer", {
+            question: q.question,
+            url,
+            startMode: "home",
+            ...(byokInfo ? {} : { modelKey: agentModel }),
+            ...(lesson ? { lesson } : {}),
+          });
           answer = a.answer;
           track(a.usage);
           patch((d) => ({ ...d, [which]: { ...d[which], [q.id]: { answer } } }));
         }
-        const g = await post<GradeResponse>(
-          "/api/grade",
-          { question: q.question, keyFacts: q.keyFacts, answer },
-          setNotice
-        );
+        const g = await call<GradeResponse>("/api/grade", { question: q.question, keyFacts: q.keyFacts, answer });
         track(g.usage);
         patch((d) => ({
           ...d,
@@ -292,7 +327,7 @@ export default function Home() {
     try {
       if (!dataRef.current.questions) {
         goto("tests");
-        const t = await post<TestsResponse>("/api/tests", { url }, setNotice);
+        const t = await call<TestsResponse>("/api/tests", { url });
         track(t.usage);
         const qs = t.questions;
         if (
@@ -311,16 +346,12 @@ export default function Home() {
       if (dataRef.current.lesson === undefined) {
         goto("lesson");
         const questions = dataRef.current.questions!;
-        const l = await post<LessonResponse>(
-          "/api/lesson",
-          {
-            url,
-            questions: questions
-              .filter((q) => q.half === "lesson")
-              .map((q) => ({ question: q.question, keyFacts: q.keyFacts })),
-          },
-          setNotice
-        );
+        const l = await call<LessonResponse>("/api/lesson", {
+          url,
+          questions: questions
+            .filter((q) => q.half === "lesson")
+            .map((q) => ({ question: q.question, keyFacts: q.keyFacts })),
+        });
         track(l.usage);
         const leak = questions
           .filter((q) => q.half === "hidden")
@@ -351,9 +382,22 @@ export default function Home() {
       setInputError(bad ?? "Invalid URL");
       return;
     }
+    let byok: RunData["byok"];
+    if (mode === "byok") {
+      const modelId = parseModelId(preset === CUSTOM_MODEL ? customModel : preset);
+      if (!modelId) {
+        setInputError("Enter a valid model ID (letters, digits and . _ : / - only, up to 100 characters).");
+        return;
+      }
+      if (!apiKey.trim()) {
+        setInputError(`Enter your ${BYOK_PROVIDER_LABELS[provider]} API key.`);
+        return;
+      }
+      byok = { provider, modelId };
+    }
     setInputError("");
     clearPendingRun();
-    dataRef.current = { url, before: {}, after: {}, agentModel: modelKey };
+    dataRef.current = byok ? { url, before: {}, after: {}, byok } : { url, before: {}, after: {}, agentModel: modelKey };
     setData(dataRef.current);
     setPhase("tests");
     void execute();
@@ -439,26 +483,110 @@ export default function Home() {
           {running ? "Running…" : done || error ? "Run again" : "Run"}
         </button>
       </form>
-      <fieldset className={styles.models} disabled={running}>
-        <legend className={styles.modelsLegend}>Agent model</legend>
-        {Object.values(CURATED_MODELS).map((m) => (
-          <label key={m.key} className={styles.modelOption}>
-            <input
-              type="radio"
-              name="agentModel"
-              value={m.key}
-              checked={modelKey === m.key}
-              onChange={() => setModelKey(m.key)}
-            />
-            <span className={styles.modelName}>{m.label}</span>
-            <span className={styles.modelRate}>{formatRates(m)}</span>
-          </label>
+      <div className={styles.modeTabs} role="group" aria-label="Model source">
+        {(["hosted", "byok"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={`${styles.modeTab} ${mode === m ? styles.modeTabActive : ""}`}
+            aria-pressed={mode === m}
+            disabled={running}
+            onClick={() => setMode(m)}
+          >
+            {m === "hosted" ? "Hosted (AWS Bedrock)" : "Bring your own key"}
+          </button>
         ))}
-        <p className={styles.modelsNote}>
-          Curated AWS Bedrock models for the live demo. Commercial release adds full model catalog, workspace quotas,
-          and team plans.
-        </p>
-      </fieldset>
+      </div>
+      {mode === "hosted" ? (
+        <fieldset className={styles.models} disabled={running} id="panel-hosted" aria-label="Hosted agent model">
+          <legend className={styles.modelsLegend}>Agent model</legend>
+          {Object.values(CURATED_MODELS).map((m) => (
+            <label key={m.key} className={styles.modelOption}>
+              <input
+                type="radio"
+                name="agentModel"
+                value={m.key}
+                checked={modelKey === m.key}
+                onChange={() => setModelKey(m.key)}
+              />
+              <span className={styles.modelName}>{m.label}</span>
+              <span className={styles.modelRate}>{formatRates(m)}</span>
+            </label>
+          ))}
+          <p className={styles.modelsNote}>
+            Curated AWS Bedrock models for the live demo. Commercial release adds full model catalog, workspace quotas,
+            and team plans.
+          </p>
+        </fieldset>
+      ) : (
+        <fieldset className={styles.models} disabled={running} aria-label="Bring your own key">
+          <legend className={styles.modelsLegend}>Your provider and model</legend>
+          <div className={styles.byokRow}>
+            <label className={styles.byokField}>
+              <span className={styles.byokLabel}>Provider</span>
+              <select
+                className={styles.select}
+                value={provider}
+                onChange={(e) => {
+                  const next = e.target.value as ByokProvider;
+                  setProvider(next);
+                  setPreset(BYOK_MODEL_PRESETS[next][0]);
+                  setCustomModel("");
+                }}
+              >
+                {BYOK_PROVIDERS.map((p) => (
+                  <option key={p} value={p}>
+                    {BYOK_PROVIDER_LABELS[p]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={styles.byokField}>
+              <span className={styles.byokLabel}>Model</span>
+              <select className={styles.select} value={preset} onChange={(e) => setPreset(e.target.value)}>
+                {BYOK_MODEL_PRESETS[provider].map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+                <option value={CUSTOM_MODEL}>Custom model ID…</option>
+              </select>
+            </label>
+          </div>
+          {preset === CUSTOM_MODEL && (
+            <input
+              className={`${styles.input} ${styles.byokInput}`}
+              type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Custom model ID"
+              placeholder="Model ID, for example gpt-4o-mini"
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+            />
+          )}
+          <div className={styles.byokKeyRow}>
+            <input
+              className={`${styles.input} ${styles.byokInput}`}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={`${BYOK_PROVIDER_LABELS[provider]} API key`}
+              placeholder={`${BYOK_PROVIDER_LABELS[provider]} API key`}
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+            <button type="button" className={styles.linkButton} onClick={() => setApiKey("")} disabled={!apiKey}>
+              Clear
+            </button>
+          </div>
+          <p className={styles.modelsNote}>
+            Key stays in browser memory only. Used only for this run and never saved or logged.
+          </p>
+        </fieldset>
+      )}
       {inputError && (
         <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
           {inputError}
@@ -546,7 +674,7 @@ export default function Home() {
           </div>
         </section>
       )}
-      {done && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} runCost={data.runCost} />}
+      {done && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} byok={data.byok} runCost={data.runCost} />}
       {done && hidden.length > 0 && <SaveRun data={data} />}
       {hidden.length > 0 && (
         <section className={styles.card} aria-label="Questions">
