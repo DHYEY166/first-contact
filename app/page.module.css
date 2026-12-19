@@ -593,3 +593,34 @@
 .byokKeyRow .byokInput {
   flex: 1;
 }
+
+/* ── Sign-in note, hosted quota line, cold short-circuit banner ── */
+.signInNote {
+  margin: -1rem 0 1.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.quotaLine {
+  margin-top: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.skipBanner {
+  margin-top: 1.25rem;
+  padding: 1rem 1.1rem;
+  color: var(--pass);
+  background: var(--pass-bg);
+  border-radius: 10px;
+  line-height: 1.5;
+}
+.skipActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+.skipNote {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}

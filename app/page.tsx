@@ -20,6 +20,7 @@ import type {
   Usage,
 } from "@/types";
 import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
+import { useSession } from "@/lib/use-session";
 import AuthBar from "./components/AuthBar";
 import RunCostCard from "./components/RunCostCard";
 import SaveRun from "./components/SaveRun";
@@ -28,9 +29,17 @@ import styles from "./page.module.css";
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type Phase = "tests" | "before" | "lesson" | "after" | "done";
-type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "auth" | "other";
+type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "auth" | "quota" | "other";
 type Mode = "hosted" | "byok";
 const CUSTOM_MODEL = "__custom__";
+
+interface QuotaInfo {
+  limit: number;
+  used: number;
+  remaining: number;
+  isSignedIn: boolean;
+  resetsAt: string;
+}
 
 interface RunError {
   kind: ErrorKind;
@@ -77,7 +86,7 @@ async function postOnce<T>(path: string, body: unknown, extraHeaders: Record<str
     throw new ApiError("Could not reach the server. Check your connection.", "network");
   }
   const text = await resp.text();
-  let data: { error?: string } | null = null;
+  let data: { error?: string; code?: string } | null = null;
   try {
     data = JSON.parse(text);
   } catch {
@@ -88,6 +97,10 @@ async function postOnce<T>(path: string, body: unknown, extraHeaders: Record<str
   const message = data?.error ?? `HTTP ${resp.status}`;
   if (resp.status === 401 && extraHeaders[BYOK_HEADERS.apiKey]) {
     throw new ApiError(message, "auth", resp.status);
+  }
+  // The daily hosted limit is final for today: no backoff and retry.
+  if (resp.status === 429 && data?.code === "quota_exceeded") {
+    throw new ApiError(message, "quota", resp.status);
   }
   if (resp.status === 429 || THROTTLE_RE.test(message)) {
     throw new ApiError(message, "throttled", resp.status);
@@ -158,6 +171,7 @@ const ERROR_TITLES: Record<ErrorKind, string> = {
   fetch: "Could not fetch the docs",
   throttled: "The model provider is throttling requests",
   auth: "Your API key was rejected",
+  quota: "Daily hosted limit reached",
   timeout: "A request timed out",
   network: "Network problem",
   other: "Something went wrong",
@@ -246,9 +260,30 @@ export default function Home() {
   const [customModel, setCustomModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const apiKeyRef = useRef("");
+  const session = useSession();
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  // Set when all hidden questions passed cold and the lesson steps were skipped to save tokens.
+  const [coldSkipped, setColdSkipped] = useState(false);
+  const [switchNote, setSwitchNote] = useState("");
+  const forceLessonRef = useRef(false);
   useEffect(() => {
     apiKeyRef.current = apiKey;
   }, [apiKey]);
+
+  const refreshQuota = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/quota", { cache: "no-store" });
+      if (!resp.ok) return;
+      setQuota((await resp.json()) as QuotaInfo);
+    } catch {
+      // The status line is optional. Leave the last known value.
+    }
+  }, []);
+  // On load, and again whenever sign-in state changes, since the limit differs.
+  useEffect(() => {
+    if (session.status === "loading") return;
+    void refreshQuota();
+  }, [session.status, refreshQuota]);
 
   // The ref is the source of truth so a retry resumes from what already finished.
   const dataRef = useRef<RunData>(EMPTY);
@@ -343,6 +378,21 @@ export default function Home() {
       goto("before");
       await answerHidden("before");
 
+      // 6/6 cold: the lesson cannot add anything, so skip it and its 6 questions (about half the tokens).
+      // "Generate lesson anyway" sets forceLessonRef to run them on demand.
+      const hiddenNow = dataRef.current.questions!.filter((q) => q.half === "hidden");
+      if (
+        !forceLessonRef.current &&
+        dataRef.current.lesson === undefined &&
+        hiddenNow.length > 0 &&
+        hiddenNow.every((q) => dataRef.current.before[q.id]?.pass === true)
+      ) {
+        setColdSkipped(true);
+        goto("done");
+        return;
+      }
+      setColdSkipped(false);
+
       if (dataRef.current.lesson === undefined) {
         goto("lesson");
         const questions = dataRef.current.questions!;
@@ -372,8 +422,9 @@ export default function Home() {
     } finally {
       setNotice("");
       setRunning(false);
+      if (!byokInfo) void refreshQuota();
     }
-  }, [patch]);
+  }, [patch, refreshQuota]);
 
   const handleRun = () => {
     if (running) return;
@@ -397,6 +448,9 @@ export default function Home() {
     }
     setInputError("");
     clearPendingRun();
+    forceLessonRef.current = false;
+    setColdSkipped(false);
+    setSwitchNote("");
     dataRef.current = byok ? { url, before: {}, after: {}, byok } : { url, before: {}, after: {}, agentModel: modelKey };
     setData(dataRef.current);
     setPhase("tests");
@@ -405,6 +459,9 @@ export default function Home() {
 
   const startOver = () => {
     clearPendingRun();
+    forceLessonRef.current = false;
+    setColdSkipped(false);
+    setSwitchNote("");
     dataRef.current = EMPTY;
     setData(EMPTY);
     setPhase(null);
@@ -412,19 +469,42 @@ export default function Home() {
     setInputError("");
   };
 
+  const generateLessonAnyway = () => {
+    if (running) return;
+    forceLessonRef.current = true;
+    setColdSkipped(false);
+    setSwitchNote("");
+    void execute();
+  };
+
+  const testWithNovaLite = () => {
+    if (running) return;
+    setMode("hosted");
+    setModelKey("nova-lite");
+    setSwitchNote("Switched to Hosted Amazon Nova Lite. Press Run to test the same URL.");
+  };
+
+  const switchToByok = () => {
+    startOver();
+    setMode("byok");
+  };
+
   // ── Derived ──
+  const skippedModel = data.byok ? data.byok.modelId : CURATED_MODELS[data.agentModel ?? DEFAULT_MODEL_KEY].label;
+  const alreadyNovaLite = !data.byok && (data.agentModel ?? DEFAULT_MODEL_KEY) === "nova-lite";
   const hidden = (data.questions ?? []).filter((q) => q.half === "hidden");
   const count = (which: "before" | "after") =>
     hidden.filter((q) => data[which][q.id]?.pass !== undefined).length;
   const passes = (which: "before" | "after") => hidden.filter((q) => data[which][q.id]?.pass).length;
-  const done = phase === "done" && !error;
+  const done = phase === "done" && !error && !coldSkipped;
   const started = phase !== null;
   const doneCount = count("before") + count("after");
-  const progress =
+  const progress = coldSkipped ? 1 :
     hidden.length === 0 ? 0 : ((data.questions ? 1 : 0) + doneCount + (data.lesson !== undefined ? 1 : 0)) /
       (hidden.length * 2 + 2);
 
   const stepState = (p: Phase): StepState => {
+    if (coldSkipped && (p === "lesson" || p === "after")) return "pending";
     const order: Phase[] = ["tests", "before", "lesson", "after", "done"];
     const cur = phase ? order.indexOf(phase) : -1;
     const mine = order.indexOf(p);
@@ -454,6 +534,11 @@ export default function Home() {
         Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
         other six, then answers the same six again. The score change shows what the lesson is worth.
       </p>
+      {(session.status === "out" || session.status === "unavailable") && (
+        <p className={styles.signInNote}>
+          No sign-in needed to run single-URL tests or use your own API key. Sign in to save reports and track history.
+        </p>
+      )}
 
       <form
         className={styles.form}
@@ -517,6 +602,13 @@ export default function Home() {
             Curated AWS Bedrock models for the live demo. Commercial release adds full model catalog, workspace quotas,
             and team plans.
           </p>
+          {quota && (
+            <p className={styles.quotaLine} role="status">
+              {quota.isSignedIn
+                ? `${quota.remaining} of ${quota.limit} hosted runs left today · Unlimited with BYOK`
+                : `${quota.remaining} of ${quota.limit} free hosted runs left today · Sign in for 10/day · Unlimited with BYOK`}
+            </p>
+          )}
         </fieldset>
       ) : (
         <fieldset className={styles.models} disabled={running} aria-label="Bring your own key">
@@ -597,10 +689,16 @@ export default function Home() {
         <div className={styles.error} role="alert">
           <div className={styles.errorTitle}>{ERROR_TITLES[error.kind]}</div>
           <div className={styles.errorBody}>
-            {error.message} <span style={{ opacity: 0.7 }}>(Stopped {PHASE_LABELS[error.phase]}.)</span>
+            {error.message}
+            {error.kind !== "quota" && <span style={{ opacity: 0.7 }}> (Stopped {PHASE_LABELS[error.phase]}.)</span>}
           </div>
           <div className={styles.errorActions}>
-            {error.kind !== "url" && (
+            {error.kind === "quota" && (
+              <button type="button" className={styles.button} onClick={switchToByok}>
+                Switch to Bring your own key
+              </button>
+            )}
+            {error.kind !== "url" && error.kind !== "quota" && (
               <button type="button" className={styles.button} onClick={() => void execute()}>
                 Retry
               </button>
@@ -618,6 +716,26 @@ export default function Home() {
         </div>
       )}
 
+      {coldSkipped && !running && !error && (
+        <div className={styles.skipBanner} role="status">
+          <div>
+            6/6 cold — your docs already work out of the box for {skippedModel}. Skipped lesson generation to save
+            tokens.
+          </div>
+          <div className={styles.skipActions}>
+            <button type="button" className={styles.linkButton} onClick={generateLessonAnyway}>
+              Generate lesson anyway
+            </button>
+            {!alreadyNovaLite && (
+              <button type="button" className={styles.linkButton} onClick={testWithNovaLite}>
+                Test with Amazon Nova Lite
+              </button>
+            )}
+          </div>
+          {switchNote && <div className={styles.skipNote}>{switchNote}</div>}
+        </div>
+      )}
+
       {started && (
         <section className={styles.card} aria-label="Progress">
           <div className={styles.cardTitle}>Progress</div>
@@ -628,11 +746,11 @@ export default function Home() {
               label="Answering the hidden questions, no lesson"
               count={hidden.length ? `${count("before")}/${hidden.length}` : undefined}
             />
-            <Step state={stepState("lesson")} label="Writing the lesson" />
+            <Step state={stepState("lesson")} label="Writing the lesson" count={coldSkipped ? "skipped" : undefined} />
             <Step
               state={stepState("after")}
               label="Answering the hidden questions, with the lesson"
-              count={hidden.length ? `${count("after")}/${hidden.length}` : undefined}
+              count={coldSkipped ? "skipped" : hidden.length ? `${count("after")}/${hidden.length}` : undefined}
             />
           </ol>
           <div
@@ -642,7 +760,7 @@ export default function Home() {
             aria-valuemax={100}
             aria-valuenow={Math.round(progress * 100)}
           >
-            <div className={styles.barFill} style={{ width: `${Math.max(done ? 1 : progress, 0.03) * 100}%` }} />
+            <div className={styles.barFill} style={{ width: `${Math.max(done || coldSkipped ? 1 : progress, 0.03) * 100}%` }} />
           </div>
         </section>
       )}
@@ -674,7 +792,7 @@ export default function Home() {
           </div>
         </section>
       )}
-      {done && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} byok={data.byok} runCost={data.runCost} />}
+      {(done || (coldSkipped && !running)) && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} byok={data.byok} runCost={data.runCost} />}
       {done && hidden.length > 0 && <SaveRun data={data} />}
       {hidden.length > 0 && (
         <section className={styles.card} aria-label="Questions">
@@ -685,7 +803,7 @@ export default function Home() {
                 <tr>
                   <th>Question</th>
                   <th className={styles.colResult}>Before</th>
-                  <th className={styles.colResult}>After</th>
+                  {!coldSkipped && <th className={styles.colResult}>After</th>}
                 </tr>
               </thead>
               <tbody>
@@ -711,12 +829,14 @@ export default function Home() {
                         pending={running && phase === "before" && activeIndex("before") === i ? "active" : "wait"}
                       />
                     </td>
-                    <td className={styles.colResult} title={data.after[q.id]?.reason}>
+                    {!coldSkipped && (
+                      <td className={styles.colResult} title={data.after[q.id]?.reason}>
                       <Pill
                         result={data.after[q.id]}
                         pending={running && phase === "after" && activeIndex("after") === i ? "active" : "wait"}
                       />
                     </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

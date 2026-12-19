@@ -11,7 +11,8 @@
     "test:cost": "node --test scripts/cost.test.mjs",
     "test:domain": "node --test scripts/domain-match.test.mjs",
     "test:password": "node --test scripts/password-rules.test.mjs",
-    "test:byok": "node --test scripts/byok.test.mjs"
+    "test:byok": "node --test scripts/byok.test.mjs",
+    "test:quota": "node --test scripts/quota.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",

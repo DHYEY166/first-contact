@@ -15,7 +15,9 @@ export function getBackend(): BackendClient | null {
   if (!backendConfigured) return null;
   if (!client) {
     try {
-      client = createClient(url, key);
+      // sessionStore "cookie" puts the session in a first-party cookie, so the app's server can tell who is
+      // signed in (hosted run quota). It only matters when the backend is on another host than the app.
+      client = createClient(url, key, { auth: { sessionStore: "cookie" } });
     } catch {
       return null;
     }

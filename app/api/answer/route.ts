@@ -4,6 +4,7 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { bedrockModelIdFor, resolveCuratedModel } from "@/lib/cost.mjs";
 import { buildUsage } from "@/lib/usage";
+import { burstGuard } from "@/lib/quota-server";
 import { readPayload } from "@/lib/payload";
 import { isThrottle, isTimeout, logBadOutput } from "@/lib/structured";
 import { fetchPageForAgent, resolveDocsHome, validateScheme } from "@/lib/url-guard";
@@ -57,6 +58,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!llm.byok && !curated) {
     return Response.json({ error: "Unknown modelKey" }, { status: 400 });
   }
+  const limited = await burstGuard(request, "answer", Boolean(llm.byok));
+  if (limited) return limited;
   const agentModel = llm.model;
   const meter = new UsageMeter();
   const startMode: StartMode = rawMode ?? "page";

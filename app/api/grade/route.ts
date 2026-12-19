@@ -4,6 +4,7 @@ import { readPayload } from "@/lib/payload";
 import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
+import { burstGuard } from "@/lib/quota-server";
 
 export const maxDuration = 60;
 
@@ -21,6 +22,8 @@ export async function POST(request: Request): Promise<Response> {
   const resolved = resolveLlm(request);
   if (!resolved.ok) return resolved.response;
   const { llm } = resolved;
+  const limited = await burstGuard(request, "grade", Boolean(llm.byok));
+  if (limited) return limited;
   const { question, keyFacts, answer } = parsed.data as {
     question?: unknown;
     keyFacts?: unknown;

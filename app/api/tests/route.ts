@@ -5,6 +5,7 @@ import { generateStructured, logBadOutput } from "@/lib/structured";
 import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm, type Llm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
+import { consumeHostedRunOrReject } from "@/lib/quota-server";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -244,6 +245,11 @@ export async function POST(request: Request): Promise<Response> {
   const url = parsed.data.url;
   if (typeof url !== "string" || !url.trim()) {
     return Response.json({ error: "Missing url" }, { status: 400 });
+  }
+  // A hosted run costs one unit of the day's quota. BYOK runs pay their own way and skip it.
+  if (!llm.byok) {
+    const rejected = await consumeHostedRunOrReject(request);
+    if (rejected) return rejected;
   }
 
   const meter = new UsageMeter();

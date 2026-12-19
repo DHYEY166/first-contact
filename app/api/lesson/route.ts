@@ -3,6 +3,7 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { readPayload } from "@/lib/payload";
+import { burstGuard } from "@/lib/quota-server";
 import { fetchPageForAgent } from "@/lib/url-guard";
 import { trimLesson } from "@/lib/lesson-trim.mjs";
 export const maxDuration = 60;
@@ -69,6 +70,8 @@ export async function POST(request: Request): Promise<Response> {
   const resolved = resolveLlm(request);
   if (!resolved.ok) return resolved.response;
   const { llm } = resolved;
+  const limited = await burstGuard(request, "lesson", Boolean(llm.byok));
+  if (limited) return limited;
   const { url, questions } = parsed.data as { url?: unknown; questions?: unknown };
   if (typeof url !== "string" || !url.trim()) {
     return Response.json({ error: "Missing url" }, { status: 400 });
