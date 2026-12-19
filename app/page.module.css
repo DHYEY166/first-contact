@@ -112,6 +112,52 @@
   color: var(--muted);
 }
 
+/* ── Agent model selector ── */
+.models {
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.modelsLegend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.modelOption {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.4rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.modelOption:has(input:checked) {
+  border-color: var(--text);
+}
+.modelOption:has(input:disabled) {
+  cursor: default;
+  opacity: 0.7;
+}
+.modelName {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.modelRate {
+  margin-left: auto;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-align: right;
+}
+.modelsNote {
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 /* ── Error ── */
 .error {
   margin-top: 1.25rem;

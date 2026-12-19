@@ -1,11 +1,64 @@
 // Shapes and helpers for saved runs. Pure code: safe in client and server components.
 import type { LeakResult } from "@/lib/leak-check.mjs";
-import type { Question } from "@/types";
+import { resolveCuratedModel, type ModelKey } from "@/lib/cost.mjs";
+import type { Question, Usage } from "@/types";
 
 export interface QResult {
   answer?: string;
   pass?: boolean;
   reason?: string;
+}
+
+/** Exact token and cost totals across every API call in a run. */
+export interface RunCost {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** The report_json extras of a saved run. Older saved runs do not have them. */
+export interface ReportMeta {
+  agentModel?: ModelKey;
+  runCost?: RunCost;
+}
+
+/** Adds one call's usage to a run total. Cost is rounded to 1e-8 USD, the exact unit of the rate math. */
+export function addUsage(total: RunCost | undefined, u: Usage): RunCost {
+  const t = total ?? { costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  return {
+    costUsd: Math.round((t.costUsd + u.costUsd) * 1e8) / 1e8,
+    inputTokens: t.inputTokens + u.inputTokens,
+    outputTokens: t.outputTokens + u.outputTokens,
+  };
+}
+
+// The runs table has no column for report_json and takes no migration, so the extras travel inside the
+// existing before_results jsonb object under a reserved key that no question id can use.
+export const REPORT_KEY = "__report";
+
+const isCount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** Reads agentModel and runCost out of a saved run. Missing or malformed data gives an empty result. */
+export function readReportMeta(beforeResults: unknown): ReportMeta {
+  const raw = (beforeResults as Record<string, unknown> | null | undefined)?.[REPORT_KEY] as
+    | { agentModel?: unknown; runCost?: Partial<Record<keyof RunCost, unknown>> }
+    | undefined;
+  if (!raw || typeof raw !== "object") return {};
+  const meta: ReportMeta = {};
+  if (typeof raw.agentModel === "string" && resolveCuratedModel(raw.agentModel)) {
+    meta.agentModel = raw.agentModel as ModelKey;
+  }
+  const c = raw.runCost;
+  if (c && isCount(c.costUsd) && isCount(c.inputTokens) && isCount(c.outputTokens)) {
+    meta.runCost = { costUsd: c.costUsd, inputTokens: c.inputTokens, outputTokens: c.outputTokens };
+  }
+  return meta;
+}
+
+/** The per-question results of a saved run, without the report extras. */
+export function questionResults(beforeResults: Record<string, unknown>): Record<string, QResult> {
+  const { [REPORT_KEY]: _meta, ...rest } = beforeResults;
+  return rest as Record<string, QResult>;
 }
 
 /** A finished (or in-progress) run as the home page holds it. */
@@ -15,6 +68,10 @@ export interface RunData {
   before: Record<string, QResult>;
   after: Record<string, QResult>;
   lesson?: string;
+  /** Curated model that answered the hidden questions. */
+  agentModel?: ModelKey;
+  /** Totals over every API call of this run. */
+  runCost?: RunCost;
   /** Overlap check per hidden question: which key facts the lesson repeats. */
   leak?: { questionId: string; results: LeakResult[] }[];
 }
@@ -24,7 +81,8 @@ export interface RunInsert {
   id: string;
   docs_url: string;
   questions: Question[];
-  before_results: Record<string, QResult>;
+  /** Question results, plus the reserved REPORT_KEY entry holding agentModel and runCost. */
+  before_results: Record<string, unknown>;
   after_results: Record<string, QResult>;
   lesson: string;
   overlap: { questionId: string; results: LeakResult[] }[];
@@ -97,7 +155,10 @@ export function buildInsert(d: RunData, id: string): RunInsert | null {
     id,
     docs_url: cleanText(d.url),
     questions: cleanDeep(d.questions!),
-    before_results: cleanDeep(d.before),
+    before_results: {
+      ...cleanDeep(d.before),
+      ...(d.agentModel || d.runCost ? { [REPORT_KEY]: { agentModel: d.agentModel, runCost: d.runCost } } : {}),
+    },
     after_results: cleanDeep(d.after),
     lesson: cleanText(d.lesson!),
     overlap: cleanDeep(d.leak!),

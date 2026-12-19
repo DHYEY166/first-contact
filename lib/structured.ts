@@ -1,7 +1,7 @@
 // Server-side only. Structured model calls with schema validation and bad-output logging.
 import { generateText, NoObjectGeneratedError, Output } from "ai";
 import type { z } from "zod";
-import { model } from "@/lib/bedrock";
+import { getModel, type UsageMeter } from "@/lib/bedrock";
 
 /** Logs a bad model reply as one JSON line so it can be found in the runtime logs. */
 export function logBadOutput(label: string, reason: string, raw: string | undefined, extra?: object): void {
@@ -43,10 +43,13 @@ export async function generateStructured<S extends z.ZodType>(opts: {
   maxOutputTokens: number;
   temperature: number;
   timeoutMs: number;
+  /** Receives the real token usage of this call, also when the reply is rejected. */
+  meter?: UsageMeter;
+  modelId?: string;
 }): Promise<z.infer<S>> {
   try {
     const result = await generateText({
-      model,
+      model: getModel(opts.modelId),
       output: Output.object({ schema: opts.schema }),
       instructions: opts.system,
       prompt: opts.prompt,
@@ -55,9 +58,11 @@ export async function generateStructured<S extends z.ZodType>(opts: {
       abortSignal: AbortSignal.timeout(opts.timeoutMs),
       timeout: { totalMs: opts.timeoutMs },
     });
+    opts.meter?.add(result.totalUsage);
     return result.output as z.infer<S>;
   } catch (err) {
     if (NoObjectGeneratedError.isInstance(err)) {
+      opts.meter?.add(err.usage);
       logBadOutput(opts.label, err.message, err.text, { finishReason: err.finishReason });
       const salvaged = opts.schema.safeParse(lenientObject(err.text ?? ""));
       if (salvaged.success) return salvaged.data;

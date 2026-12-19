@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { generateStructured, isThrottle, isTimeout } from "@/lib/structured";
 import { readPayload } from "@/lib/payload";
+import { UsageMeter } from "@/lib/bedrock";
+import { buildUsage } from "@/lib/usage";
 
 export const maxDuration = 60;
 
@@ -38,6 +40,7 @@ export async function POST(request: Request): Promise<Response> {
   const factsBlock = (keyFacts as string[]).map((f, i) => `${i + 1}. ${f}`).join("\n");
 
   const deadline = Date.now() + ROUTE_BUDGET_MS;
+  const meter = new UsageMeter();
   let lastError = "";
   // A reply that does not fit the schema is retried; only throttling, timeouts or three bad replies fail.
   for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
@@ -66,8 +69,9 @@ Candidate answer: ${answer}`,
         maxOutputTokens: 256,
         temperature: 0,
         timeoutMs: ms,
+        meter,
       });
-      return Response.json({ pass: verdict.pass, reason: verdict.reason });
+      return Response.json({ pass: verdict.pass, reason: verdict.reason, usage: buildUsage("haiku-4-5", meter) });
     } catch (err) {
       lastError = (err as Error).message ?? "Unknown error";
       if (isThrottle(err)) return Response.json({ error: lastError }, { status: 502 });

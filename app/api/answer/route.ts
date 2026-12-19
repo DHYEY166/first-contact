@@ -1,6 +1,8 @@
 import { generateText, tool, isStepCount } from "ai";
 import { z } from "zod";
-import { model } from "@/lib/bedrock";
+import { UsageMeter, getModel } from "@/lib/bedrock";
+import { bedrockModelIdFor, resolveCuratedModel } from "@/lib/cost.mjs";
+import { buildUsage } from "@/lib/usage";
 import { readPayload } from "@/lib/payload";
 import { isThrottle, isTimeout, logBadOutput } from "@/lib/structured";
 import { fetchPageForAgent, resolveDocsHome, validateScheme } from "@/lib/url-guard";
@@ -25,11 +27,12 @@ type StartMode = "page" | "home";
 export async function POST(request: Request): Promise<Response> {
   const payload = await readPayload(request);
   if (!payload.ok) return payload.response;
-  const { question, url, startMode: rawMode, lesson: rawLesson } = payload.data as {
+  const { question, url, startMode: rawMode, lesson: rawLesson, modelKey: rawModelKey } = payload.data as {
     question?: unknown;
     url?: unknown;
     startMode?: unknown;
     lesson?: unknown;
+    modelKey?: unknown;
   };
 
   if (typeof question !== "string" || !question.trim()) {
@@ -44,6 +47,13 @@ export async function POST(request: Request): Promise<Response> {
   if (rawLesson !== undefined && typeof rawLesson !== "string") {
     return Response.json({ error: "lesson must be a string" }, { status: 400 });
   }
+  // Strict allowlist: only curated keys are accepted, never a model ID from the client.
+  const curated = resolveCuratedModel(rawModelKey);
+  if (!curated) {
+    return Response.json({ error: "Unknown modelKey" }, { status: 400 });
+  }
+  const agentModel = getModel(bedrockModelIdFor(curated, process.env));
+  const meter = new UsageMeter();
   const startMode: StartMode = rawMode ?? "page";
   const lesson = rawLesson?.trim().slice(0, MAX_LESSON_CHARS) ?? "";
 
@@ -99,7 +109,7 @@ ${lesson}
     }`;
 
     const result = await generateText({
-      model,
+      model: agentModel,
       instructions,
       prompt: question,
       tools: {
@@ -167,6 +177,7 @@ You cannot fetch any more pages. Answer now, using only the pages you have alrea
       timeout: { totalMs: timeoutMs },
     });
 
+    meter.add(result.totalUsage);
     return {
       answer: result.text,
       pagesRead,
@@ -187,7 +198,7 @@ You cannot fetch any more pages. Answer now, using only the pages you have alrea
       if (ms < MIN_RETRY_MS) break;
       try {
         const out = await runOnce(ms);
-        if (out.answer.trim()) return Response.json(out);
+        if (out.answer.trim()) return Response.json({ ...out, usage: buildUsage(curated.key, meter) });
         logBadOutput(`answer#${attempt}`, "empty answer", out.answer, { pagesRead: out.pagesRead.length });
         lastError = new Error("Agent returned an empty answer");
       } catch (err) {

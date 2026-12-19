@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CURATED_MODELS, DEFAULT_MODEL_KEY, formatRates, type ModelKey } from "@/lib/cost.mjs";
 import { leakCheck, type LeakResult } from "@/lib/leak-check.mjs";
 import type {
   AnswerResponse,
@@ -8,9 +9,11 @@ import type {
   LessonResponse,
   Question,
   TestsResponse,
+  Usage,
 } from "@/types";
-import { clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
+import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
 import AuthBar from "./components/AuthBar";
+import RunCostCard from "./components/RunCostCard";
 import SaveRun from "./components/SaveRun";
 import styles from "./page.module.css";
 
@@ -220,6 +223,7 @@ export default function Home() {
   const [error, setError] = useState<RunError | null>(null);
   const [inputError, setInputError] = useState("");
   const [notice, setNotice] = useState("");
+  const [modelKey, setModelKey] = useState<ModelKey>(DEFAULT_MODEL_KEY);
 
   // The ref is the source of truth so a retry resumes from what already finished.
   const dataRef = useRef<RunData>(EMPTY);
@@ -239,6 +243,7 @@ export default function Home() {
     setInput(pending.url);
     phaseRef.current = "done";
     setPhase("done");
+    if (pending.agentModel) setModelKey(pending.agentModel);
   }, []);
   const goto = (p: Phase) => {
     phaseRef.current = p;
@@ -249,6 +254,10 @@ export default function Home() {
     setRunning(true);
     setError(null);
     const url = dataRef.current.url;
+    const agentModel = dataRef.current.agentModel ?? DEFAULT_MODEL_KEY;
+    const track = (u: Usage | undefined) => {
+      if (u) patch((d) => ({ ...d, runCost: addUsage(d.runCost, u) }));
+    };
 
     // Answers the hidden half one question at a time, grading each as it finishes.
     const answerHidden = async (which: "before" | "after") => {
@@ -260,10 +269,11 @@ export default function Home() {
         if (answer === undefined) {
           const a = await post<AnswerResponse>(
             "/api/answer",
-            { question: q.question, url, startMode: "home", ...(lesson ? { lesson } : {}) },
+            { question: q.question, url, startMode: "home", modelKey: agentModel, ...(lesson ? { lesson } : {}) },
             setNotice
           );
           answer = a.answer;
+          track(a.usage);
           patch((d) => ({ ...d, [which]: { ...d[which], [q.id]: { answer } } }));
         }
         const g = await post<GradeResponse>(
@@ -271,6 +281,7 @@ export default function Home() {
           { question: q.question, keyFacts: q.keyFacts, answer },
           setNotice
         );
+        track(g.usage);
         patch((d) => ({
           ...d,
           [which]: { ...d[which], [q.id]: { answer, pass: g.pass, reason: g.reason } },
@@ -282,6 +293,7 @@ export default function Home() {
       if (!dataRef.current.questions) {
         goto("tests");
         const t = await post<TestsResponse>("/api/tests", { url }, setNotice);
+        track(t.usage);
         const qs = t.questions;
         if (
           !Array.isArray(qs) ||
@@ -309,6 +321,7 @@ export default function Home() {
           },
           setNotice
         );
+        track(l.usage);
         const leak = questions
           .filter((q) => q.half === "hidden")
           .map((q) => ({ questionId: q.id, results: leakCheck(l.lesson, q.keyFacts) }));
@@ -340,7 +353,7 @@ export default function Home() {
     }
     setInputError("");
     clearPendingRun();
-    dataRef.current = { url, before: {}, after: {} };
+    dataRef.current = { url, before: {}, after: {}, agentModel: modelKey };
     setData(dataRef.current);
     setPhase("tests");
     void execute();
@@ -426,6 +439,26 @@ export default function Home() {
           {running ? "Running…" : done || error ? "Run again" : "Run"}
         </button>
       </form>
+      <fieldset className={styles.models} disabled={running}>
+        <legend className={styles.modelsLegend}>Agent model</legend>
+        {Object.values(CURATED_MODELS).map((m) => (
+          <label key={m.key} className={styles.modelOption}>
+            <input
+              type="radio"
+              name="agentModel"
+              value={m.key}
+              checked={modelKey === m.key}
+              onChange={() => setModelKey(m.key)}
+            />
+            <span className={styles.modelName}>{m.label}</span>
+            <span className={styles.modelRate}>{formatRates(m)}</span>
+          </label>
+        ))}
+        <p className={styles.modelsNote}>
+          Curated AWS Bedrock models for the live demo. Commercial release adds full model catalog, workspace quotas,
+          and team plans.
+        </p>
+      </fieldset>
       {inputError && (
         <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
           {inputError}
@@ -513,6 +546,7 @@ export default function Home() {
           </div>
         </section>
       )}
+      {done && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} runCost={data.runCost} />}
       {done && hidden.length > 0 && <SaveRun data={data} />}
       {hidden.length > 0 && (
         <section className={styles.card} aria-label="Questions">

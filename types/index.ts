@@ -1,3 +1,15 @@
+import type { ModelKey } from "@/lib/cost.mjs";
+
+export type { ModelKey };
+
+// Real Bedrock token usage and exact cost of one API call, returned by every LLM route
+export interface Usage {
+  modelKey: ModelKey;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
 export type StartMode = "page" | "home";
 
 export type QuestionType = "setup" | "everyday" | "config" | "errors" | "limits" | "trap";
@@ -26,6 +38,7 @@ export interface GradeResult {
 export interface TestsResponse {
   questions: Question[];
   domain: string;
+  usage: Usage;
 }
 
 // Shape sent to POST /api/answer
@@ -34,6 +47,7 @@ export interface AnswerRequest {
   url: string; // the pasted docs URL: domain lock, and the starting page in "page" mode
   startMode?: StartMode; // default "page"
   lesson?: string; // optional notes from a teammate, capped at 2,000 characters
+  modelKey?: ModelKey; // curated agent model, default "haiku-4-5"; unknown keys get HTTP 400
 }
 
 // Shape returned by POST /api/answer
@@ -44,6 +58,7 @@ export interface AnswerResponse {
   fetches: number;
   startMode: StartMode;
   startUrl: string; // the page the agent was told to start from
+  usage: Usage;
 }
 
 // Shape sent to POST /api/grade
@@ -57,6 +72,7 @@ export interface GradeRequest {
 export interface GradeResponse {
   pass: boolean;
   reason: string;
+  usage: Usage;
 }
 
 // Shape sent to POST /api/lesson: the lesson-half questions only, never the hidden half
@@ -67,4 +83,5 @@ export interface LessonRequest {
 // Shape returned by POST /api/lesson
 export interface LessonResponse {
   lesson: string; // at most 1,500 characters
+  usage: Usage;
 }

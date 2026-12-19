@@ -1,5 +1,6 @@
 import { generateText } from "ai";
-import { model } from "@/lib/bedrock";
+import { UsageMeter, model } from "@/lib/bedrock";
+import { buildUsage } from "@/lib/usage";
 import { readPayload } from "@/lib/payload";
 import { fetchPageForAgent } from "@/lib/url-guard";
 import { trimLesson } from "@/lib/lesson-trim.mjs";
@@ -97,6 +98,8 @@ ${page.links.join("\n")}
 Practice questions:
 ${practice}`;
   const abort = AbortSignal.timeout(ROUTE_BUDGET_MS); // three drafts must fit inside maxDuration
+  const meter = new UsageMeter();
+  const usage = () => buildUsage("haiku-4-5", meter);
   let feedback = "";
   let lesson = "";
   let urlIssues: string[] = [];
@@ -115,6 +118,7 @@ ${practice}`;
         abortSignal: abort,
         timeout: { totalMs: BEDROCK_TIMEOUT_MS },
       });
+      meter.add(result.totalUsage);
       lesson = result.text.trim();
       urlIssues = urlProblems(lesson, allowed);
       const issues = [...urlIssues];
@@ -124,7 +128,7 @@ ${practice}`;
         );
       }
       if (!lesson) issues.unshift("the lesson is empty");
-      if (issues.length === 0) return Response.json({ lesson });
+      if (issues.length === 0) return Response.json({ lesson, usage: usage() });
       feedback = issues.join("; ");
     }
     // Out of retries. Trim over-length text at the last full line under the limit.
@@ -133,12 +137,12 @@ ${practice}`;
     if (urlIssues.length) {
       return Response.json({ error: `Could not write a valid lesson: ${urlIssues.join("; ")}` }, { status: 502 });
     }
-    return Response.json({ lesson });
+    return Response.json({ lesson, usage: usage() });
   } catch (err) {
     const msg = (err as Error).message ?? "Unknown error";
     // Out of time on a redraft: a usable earlier draft beats an error.
     if (lesson && urlIssues.length === 0 && /abort|timeout/i.test(`${(err as Error).name} ${msg}`)) {
-      return Response.json({ lesson: trimLesson(lesson, MAX_LESSON_CHARS) });
+      return Response.json({ lesson: trimLesson(lesson, MAX_LESSON_CHARS), usage: usage() });
     }
     if ((err as Error).name === "TimeoutError" || /abort|timeout/i.test(msg)) {
       return Response.json({ error: "Lesson timed out" }, { status: 504 });

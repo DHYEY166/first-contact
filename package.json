@@ -8,6 +8,7 @@
     "start": "next start",
     "test:preview": "node --test scripts/preview.test.mjs",
     "test:trim": "node --test scripts/lesson-trim.test.mjs",
+    "test:cost": "node --test scripts/cost.test.mjs",
     "test:domain": "node --test scripts/domain-match.test.mjs",
     "test:password": "node --test scripts/password-rules.test.mjs"
   },

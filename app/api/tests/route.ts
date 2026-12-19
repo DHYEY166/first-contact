@@ -2,6 +2,8 @@ import { z } from "zod";
 import { fetchDocsSafe } from "@/lib/url-guard";
 import { readPayload } from "@/lib/payload";
 import { generateStructured, logBadOutput } from "@/lib/structured";
+import { UsageMeter } from "@/lib/bedrock";
+import { buildUsage } from "@/lib/usage";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -60,7 +62,7 @@ Judge ONLY that. Do not judge wording, style, redundancy between facts, or wheth
 Return one result per item, using the item's number.`;
 
 /** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
-async function keepAligned(deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
+async function keepAligned(meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
   const items = candidates
     .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f) => `- ${f}`).join("\n")}`)
     .join("\n\n");
@@ -72,6 +74,7 @@ async function keepAligned(deadline: number, candidates: RawQuestion[]): Promise
     maxOutputTokens: 1500,
     temperature: 0,
     timeoutMs: callTimeout(deadline),
+    meter,
   });
   const verdict = new Map(results.map((r) => [r.i, r]));
   return candidates.filter((q, i) => {
@@ -122,7 +125,7 @@ Rules:
 - Questions must be answerable from the documentation text.`;
 
 /** Builds a full set of 6 types x 2 questions. Later tries ask only for what is still missing. */
-async function buildQuestionSet(deadline: number, docText: string): Promise<RawQuestion[]> {
+async function buildQuestionSet(meter: UsageMeter, deadline: number, docText: string): Promise<RawQuestion[]> {
   const accepted: RawQuestion[] = [];
   const seenFacts = new Set<string>();
   const seenQuestions = new Set<string>();
@@ -162,6 +165,7 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
         maxOutputTokens: 3500,
         temperature: 0.3,
         timeoutMs: callTimeout(tryDeadline),
+        meter,
       });
 
       // Take only what is needed per type (plus spares on top-ups), and drop malformed or duplicated items.
@@ -196,7 +200,7 @@ async function buildQuestionSet(deadline: number, docText: string): Promise<RawQ
       }
 
       const stillNeed = { ...need };
-      for (const q of await keepAligned(tryDeadline, fresh)) {
+      for (const q of await keepAligned(meter, tryDeadline, fresh)) {
         if (stillNeed[q.type] <= 0) continue; // a spare that is not needed
         stillNeed[q.type]--;
         accepted.push(q);
@@ -235,6 +239,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Missing url" }, { status: 400 });
   }
 
+  const meter = new UsageMeter();
   let text: string;
   let domain: string;
   try {
@@ -244,8 +249,8 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const questions = splitIntoHalves(await buildQuestionSet(deadline, text));
-    return Response.json({ questions, domain });
+    const questions = splitIntoHalves(await buildQuestionSet(meter, deadline, text));
+    return Response.json({ questions, domain, usage: buildUsage("haiku-4-5", meter) });
   } catch (err) {
     return Response.json(
       { error: (err as Error).message },

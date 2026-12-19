@@ -1,5 +1,6 @@
 import type { LeakResult } from "@/lib/leak-check.mjs";
-import type { QResult, SavedRun } from "@/lib/saved-run";
+import { questionResults, readReportMeta, type QResult, type SavedRun } from "@/lib/saved-run";
+import RunCostCard from "./RunCostCard";
 import styles from "../page.module.css";
 import account from "../account.module.css";
 
@@ -11,6 +12,8 @@ function Pill({ result }: { result?: QResult }) {
 
 /** Read-only report for a saved run. Plain server-renderable markup; React escapes every value. */
 export default function RunReport({ run }: { run: SavedRun }) {
+  const before = questionResults(run.before_results ?? {});
+  const meta = readReportMeta(run.before_results);
   const hidden = run.questions.filter((q) => q.half === "hidden");
   const lessonQs = run.questions.filter((q) => q.half === "lesson");
   const leakFor = (id: string): LeakResult[] =>
@@ -51,6 +54,7 @@ export default function RunReport({ run }: { run: SavedRun }) {
         </div>
       </section>
 
+      <RunCostCard agentModel={meta.agentModel} runCost={meta.runCost} />
       <section className={styles.card} aria-label="Hidden questions">
         <div className={styles.cardTitle}>Hidden questions</div>
         <div className={styles.tableWrap}>
@@ -81,8 +85,8 @@ export default function RunReport({ run }: { run: SavedRun }) {
                     <details>
                       <summary className={account.answer}>Answers and grades</summary>
                       <span className={account.answer}>
-                        Before: {run.before_results[q.id]?.answer ?? "(none)"}
-                        {run.before_results[q.id]?.reason ? `\nGrade: ${run.before_results[q.id]?.reason}` : ""}
+                        Before: {before[q.id]?.answer ?? "(none)"}
+                        {before[q.id]?.reason ? `\nGrade: ${before[q.id]?.reason}` : ""}
                       </span>
                       <span className={account.answer}>
                         After: {run.after_results[q.id]?.answer ?? "(none)"}
@@ -91,7 +95,7 @@ export default function RunReport({ run }: { run: SavedRun }) {
                     </details>
                   </td>
                   <td className={styles.colResult}>
-                    <Pill result={run.before_results[q.id]} />
+                    <Pill result={before[q.id]} />
                   </td>
                   <td className={styles.colResult}>
                     <Pill result={run.after_results[q.id]} />
