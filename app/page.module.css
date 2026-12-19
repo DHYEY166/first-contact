@@ -710,3 +710,68 @@
   border-radius: 999px;
   padding: 0.15rem 0.6rem;
 }
+
+/* ── Docs Suite ── */
+.inputSwitch {
+  display: flex;
+  gap: 0.25rem;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.2rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.inputSwitch .modeTab {
+  flex: none;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+}
+.suiteForm {
+  display: flex;
+  flex-direction: column;
+}
+.suiteForm > .input {
+  flex: none;
+  margin-bottom: 0.6rem;
+}
+.suiteUrls {
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.5;
+}
+.suiteActions {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 1rem;
+}
+.suiteRows {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0;
+}
+.suiteRow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.9rem;
+}
+.suiteRowUrl {
+  font-weight: 600;
+  word-break: break-all;
+}
+.suiteRowState {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.suiteLink {
+  word-break: break-all;
+  text-decoration: underline;
+}
+.suiteError {
+  color: var(--fail);
+}

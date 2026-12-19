@@ -8,6 +8,7 @@ import {
   BYOK_PROVIDERS,
   BYOK_PROVIDER_LABELS,
   parseModelId,
+  type ByokInfo,
   type ByokProvider,
 } from "@/lib/byok.mjs";
 import { leakCheck, type LeakResult } from "@/lib/leak-check.mjs";
@@ -19,6 +20,7 @@ import type {
   TestsResponse,
   Usage,
 } from "@/types";
+import { ApiError, post, type ErrorKind } from "@/lib/client-api";
 import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
 import { useSession } from "@/lib/use-session";
 import { exportReportFromRun } from "@/lib/export-report";
@@ -28,12 +30,12 @@ import AuthBar from "./components/AuthBar";
 import ExportBar from "./components/ExportBar";
 import RunCostCard from "./components/RunCostCard";
 import SaveRun from "./components/SaveRun";
+import SuiteRunner from "./components/SuiteRunner";
 import styles from "./page.module.css";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type Phase = "tests" | "before" | "lesson" | "after" | "done";
-type ErrorKind = "url" | "fetch" | "throttled" | "timeout" | "network" | "auth" | "quota" | "other";
 type Mode = "hosted" | "byok";
 const CUSTOM_MODEL = "__custom__";
 
@@ -49,106 +51,6 @@ interface RunError {
   kind: ErrorKind;
   phase: Phase;
   message: string;
-}
-
-class ApiError extends Error {
-  constructor(
-    message: string,
-    public kind: ErrorKind,
-    public status?: number
-  ) {
-    super(message);
-  }
-}
-
-// ── API ───────────────────────────────────────────────────────────────────────
-
-// Request bodies go out as {"payload": base64(JSON)}; see lib/payload.ts.
-function toBase64(text: string): string {
-  let binary = "";
-  new TextEncoder().encode(text).forEach((b) => (binary += String.fromCharCode(b)));
-  return btoa(binary);
-}
-
-const THROTTLE_RE = /too many requests|throttl|rate exceeded|rate limit/i;
-const MAX_THROTTLE_RETRIES = 3;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function postOnce<T>(path: string, body: unknown, extraHeaders: Record<string, string>): Promise<T> {
-  let resp: Response;
-  try {
-    resp = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...extraHeaders },
-      body: JSON.stringify({ payload: toBase64(JSON.stringify(body)) }),
-      signal: AbortSignal.timeout(100_000),
-    });
-  } catch (err) {
-    if ((err as Error).name === "TimeoutError") {
-      throw new ApiError("The server took too long to respond.", "timeout");
-    }
-    throw new ApiError("Could not reach the server. Check your connection.", "network");
-  }
-  const text = await resp.text();
-  let data: { error?: string; code?: string } | null = null;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    // Non-JSON body, for example a gateway timeout page.
-  }
-  if (resp.ok && data) return data as T;
-
-  const message = data?.error ?? `HTTP ${resp.status}`;
-  if (resp.status === 401 && extraHeaders[BYOK_HEADERS.apiKey]) {
-    throw new ApiError(message, "auth", resp.status);
-  }
-  // The daily hosted limit is final for today: no backoff and retry.
-  if (resp.status === 429 && data?.code === "quota_exceeded") {
-    throw new ApiError(message, "quota", resp.status);
-  }
-  if (resp.status === 429 || THROTTLE_RE.test(message)) {
-    throw new ApiError(message, "throttled", resp.status);
-  }
-  if (resp.status === 504 || resp.status === 503 || /timed out/i.test(message)) {
-    throw new ApiError(data?.error ?? "The request timed out.", "timeout", resp.status);
-  }
-  if (resp.status === 400 && /^Failed to fetch docs/i.test(message)) {
-    throw new ApiError(message.replace(/^Failed to fetch docs:\s*/i, ""), "fetch", resp.status);
-  }
-  if (resp.status === 400 && /^Bad request/i.test(message)) {
-    throw new ApiError(message.replace(/^Bad request:\s*/i, ""), "url", resp.status);
-  }
-  throw new ApiError(message, "other", resp.status);
-}
-
-/** Posts one request. Backs off and retries a few times when the model provider throttles. */
-async function post<T>(
-  path: string,
-  body: unknown,
-  onNotice: (msg: string) => void,
-  extraHeaders: Record<string, string> = {}
-): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const result = await postOnce<T>(path, body, extraHeaders);
-      onNotice("");
-      return result;
-    } catch (err) {
-      const e = err as ApiError;
-      if (e.kind !== "throttled" || attempt >= MAX_THROTTLE_RETRIES) {
-        onNotice("");
-        throw e;
-      }
-      const wait = 4 * (attempt + 1);
-      for (let s = wait; s > 0; s--) {
-        onNotice(
-          `${extraHeaders[BYOK_HEADERS.apiKey] ? "Your model provider is" : "Bedrock is"} throttling requests. Retrying in ${s}s (retry ${attempt + 1} of ${MAX_THROTTLE_RETRIES}).`
-        );
-        await sleep(1000);
-      }
-      onNotice("");
-    }
-  }
 }
 
 function normalizeUrl(input: string): { url?: string; error?: string } {
@@ -259,6 +161,9 @@ export default function Home() {
   const [modelKey, setModelKey] = useState<ModelKey>(DEFAULT_MODEL_KEY);
   // Bring your own key. The key lives only in this component's memory: no storage, cookie or URL.
   const [mode, setMode] = useState<Mode>("hosted");
+  // Single URL (default) or Docs Suite (2 to 5 URLs, signed in).
+  const [inputMode, setInputMode] = useState<"single" | "suite">("single");
+  const [suiteRunning, setSuiteRunning] = useState(false);
   const [provider, setProvider] = useState<ByokProvider>("anthropic");
   const [preset, setPreset] = useState<string>(BYOK_MODEL_PRESETS.anthropic[0]);
   const [customModel, setCustomModel] = useState("");
@@ -535,48 +440,19 @@ export default function Home() {
 
   const activeIndex = (which: "before" | "after") => hidden.findIndex((q) => data[which][q.id]?.pass === undefined);
 
-  return (
-    <main className={styles.page}>
-      <AuthBar />
-      <h1 className={styles.title}>First Contact</h1>
-      <p className={styles.subtitle}>
-        Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
-        other six, then answers the same six again. The score change shows what the lesson is worth.
-      </p>
-      {(session.status === "out" || session.status === "unavailable") && (
-        <p className={styles.signInNote}>
-          No sign-in needed to run single-URL tests or use your own API key. Sign in to save reports and track history.
-        </p>
-      )}
+  const busy = running || suiteRunning;
+  const resolveSuiteByok = (): { byok: ByokInfo | null; error?: string } => {
+    if (mode !== "byok") return { byok: null };
+    const modelId = parseModelId(preset === CUSTOM_MODEL ? customModel : preset);
+    if (!modelId) {
+      return { byok: null, error: "Enter a valid model ID (letters, digits and . _ : / - only, up to 100 characters)." };
+    }
+    if (!apiKey.trim()) return { byok: null, error: `Enter your ${BYOK_PROVIDER_LABELS[provider]} API key.` };
+    return { byok: { provider, modelId } };
+  };
 
-      <form
-        className={styles.form}
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleRun();
-        }}
-      >
-        <input
-          className={styles.input}
-          type="text"
-          inputMode="url"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Documentation URL"
-          aria-invalid={inputError ? true : undefined}
-          placeholder="https://docs.example.com/guide"
-          value={input}
-          disabled={running}
-          onChange={(e) => {
-            setInput(e.target.value);
-            setInputError("");
-          }}
-        />
-        <button className={styles.button} type="submit" disabled={running || !input.trim()}>
-          {running ? "Running…" : done || error ? "Run again" : "Run"}
-        </button>
-      </form>
+  const picker = (
+    <>
       <div className={styles.modeTabs} role="group" aria-label="Model source">
         {(["hosted", "byok"] as const).map((m) => (
           <button
@@ -584,7 +460,7 @@ export default function Home() {
             type="button"
             className={`${styles.modeTab} ${mode === m ? styles.modeTabActive : ""}`}
             aria-pressed={mode === m}
-            disabled={running}
+            disabled={busy}
             onClick={() => setMode(m)}
           >
             {m === "hosted" ? "Hosted (AWS Bedrock)" : "Bring your own key"}
@@ -592,7 +468,7 @@ export default function Home() {
         ))}
       </div>
       {mode === "hosted" ? (
-        <fieldset className={styles.models} disabled={running} id="panel-hosted" aria-label="Hosted agent model">
+        <fieldset className={styles.models} disabled={busy} id="panel-hosted" aria-label="Hosted agent model">
           <legend className={styles.modelsLegend}>Agent model</legend>
           {Object.values(CURATED_MODELS).map((m) => (
             <label key={m.key} className={styles.modelOption}>
@@ -620,7 +496,7 @@ export default function Home() {
           )}
         </fieldset>
       ) : (
-        <fieldset className={styles.models} disabled={running} aria-label="Bring your own key">
+        <fieldset className={styles.models} disabled={busy} aria-label="Bring your own key">
           <legend className={styles.modelsLegend}>Your provider and model</legend>
           <div className={styles.byokRow}>
             <label className={styles.byokField}>
@@ -688,13 +564,87 @@ export default function Home() {
           </p>
         </fieldset>
       )}
+    </>
+  );
+
+  return (
+    <main className={styles.page}>
+      <AuthBar />
+      <h1 className={styles.title}>First Contact</h1>
+      <p className={styles.subtitle}>
+        Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
+        other six, then answers the same six again. The score change shows what the lesson is worth.
+      </p>
+      {(session.status === "out" || session.status === "unavailable") && (
+        <p className={styles.signInNote}>
+          No sign-in needed to run single-URL tests or use your own API key. Sign in to save reports and track history.
+        </p>
+      )}
+
+      <div className={styles.inputSwitch} role="group" aria-label="Test type">
+        {(["single", "suite"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={`${styles.modeTab} ${inputMode === m ? styles.modeTabActive : ""}`}
+            aria-pressed={inputMode === m}
+            disabled={busy}
+            onClick={() => setInputMode(m)}
+          >
+            {m === "single" ? "Single URL" : "Docs Suite (2–5 URLs)"}
+          </button>
+        ))}
+      </div>
+      {inputMode === "single" && (
+      <form
+        className={styles.form}
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleRun();
+        }}
+      >
+        <input
+          className={styles.input}
+          type="text"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Documentation URL"
+          aria-invalid={inputError ? true : undefined}
+          placeholder="https://docs.example.com/guide"
+          value={input}
+          disabled={running}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setInputError("");
+          }}
+        />
+        <button className={styles.button} type="submit" disabled={running || !input.trim()}>
+          {running ? "Running…" : done || error ? "Run again" : "Run"}
+        </button>
+      </form>
+      )}
+      {inputMode === "suite" ? (
+        <SuiteRunner
+          agentModel={modelKey}
+          resolveByok={resolveSuiteByok}
+          apiKey={apiKey}
+          onRunningChange={setSuiteRunning}
+          onRunFinished={() => void refreshQuota()}
+        >
+          {picker}
+        </SuiteRunner>
+      ) : (
+        picker
+      )}
       {inputError && (
         <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
           {inputError}
         </p>
       )}
 
-      {!started && !running && (
+      {inputMode === "single" && !started && !running && (
         <section className={styles.samples} aria-label="Sample reports">
           <h2 className={styles.samplesTitle}>Or explore an instant sample report</h2>
           <div className={styles.sampleGrid}>

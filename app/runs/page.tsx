@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getBackend } from "@/lib/backend";
 import { SUMMARY_COLUMNS, type RunSummary } from "@/lib/saved-run";
+import type { SuiteSummaryRow } from "@/lib/saved-suite";
 import { useSession } from "@/lib/use-session";
 import AuthBar from "../components/AuthBar";
 import AuthForm from "../components/AuthForm";
@@ -11,6 +12,54 @@ import account from "../account.module.css";
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ok"; runs: RunSummary[] };
 
+function SuitesList() {
+  const [load, setLoad] = useState<
+    { state: "loading" } | { state: "error" } | { state: "ok"; suites: SuiteSummaryRow[] }
+  >({ state: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch("/api/suites", { cache: "no-store" });
+        if (!resp.ok) throw new Error("failed");
+        const body = (await resp.json()) as { suites: SuiteSummaryRow[] };
+        if (!cancelled) setLoad({ state: "ok", suites: body.suites });
+      } catch {
+        if (!cancelled) setLoad({ state: "error" });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (load.state === "loading") return <p className={styles.hint}>Loading your suites…</p>;
+  if (load.state === "error")
+    return (
+      <p className={account.formError} role="alert">
+        Could not load your suites right now. Try again in a moment.
+      </p>
+    );
+  if (load.suites.length === 0)
+    return (
+      <p className={styles.hint}>
+        No saved suites yet. <Link href="/">Run a Docs Suite</Link> to benchmark 2 to 5 docs URLs at once.
+      </p>
+    );
+  return (
+    <ul className={account.runsList}>
+      {load.suites.map((s) => (
+        <li key={s.id} className={account.runItem}>
+          <Link href={`/s/${s.id}`}>
+            <span className={account.runUrl}>{s.name}</span>
+            <span className={account.runMeta}>
+              {s.items.length} URLs · {new Date(s.created_at).toISOString().slice(0, 10)}
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
 function RunsList() {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   useEffect(() => {
@@ -91,7 +140,14 @@ export default function RunsPage() {
           <AuthForm />
         </>
       )}
-      {session.status === "in" && <RunsList />}
+      {session.status === "in" && (
+        <>
+          <h2 className={styles.samplesTitle} style={{ marginTop: "1.5rem" }}>Docs suites</h2>
+          <SuitesList />
+          <h2 className={styles.samplesTitle} style={{ marginTop: "1.5rem" }}>Single runs</h2>
+          <RunsList />
+        </>
+      )}
     </main>
   );
 }
