@@ -17,6 +17,7 @@
  */
 
 import dns from "dns/promises";
+import { isSameDomain } from "./domain-match.mjs";
 
 const DOCS_CHARS = 30_000; // docs text sent to the question generator
 const PAGE_CHARS = 20_000; // text kept per page returned to the answer agent
@@ -111,12 +112,8 @@ export function validateScheme(url: URL): void {
   }
 }
 
-/** True if `candidate` is the same host as `baseDomain` or a subdomain of it. */
-export function isSameDomain(candidate: string, baseDomain: string): boolean {
-  const c = candidate.toLowerCase();
-  const b = baseDomain.toLowerCase();
-  return c === b || c.endsWith("." + b);
-}
+// Same host or a subdomain of it; www.<domain> and <domain> count as the same host.
+export { isSameDomain };
 
 // ── Core fetch ────────────────────────────────────────────────────────────────
 

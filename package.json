@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "test:preview": "node --test scripts/preview.test.mjs",
-    "test:trim": "node --test scripts/lesson-trim.test.mjs"
+    "test:trim": "node --test scripts/lesson-trim.test.mjs",
+    "test:domain": "node --test scripts/domain-match.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",
