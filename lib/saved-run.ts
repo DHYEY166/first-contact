@@ -10,7 +10,7 @@ export interface QResult {
   reason?: string;
 }
 
-/** Exact token and cost totals across every API call in a run. costUsd is null for BYOK runs (billed to the caller's key). */
+/** Exact token and cost totals across every API call in a run. costUsd is null for a BYOK run on a model without an exact rate (unpriced). */
 export interface RunCost {
   costUsd: number | null;
   inputTokens: number;

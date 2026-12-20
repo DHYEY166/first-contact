@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  BYOK_PRICING,
   CURATED_MODELS,
+  calculateByokCostUsd,
+  lookupByokPrice,
   bedrockModelIdFor,
   calculateCostUsd,
   formatCostUsd,
@@ -84,4 +87,59 @@ test("bedrockModelIdFor uses the env var, else the default", () => {
   assert.equal(bedrockModelIdFor(m, {}), "us.amazon.nova-pro-v1:0");
   assert.equal(bedrockModelIdFor(m, { NOVA_PRO_BEDROCK_MODEL_ID: "custom-id" }), "custom-id");
   assert.equal(bedrockModelIdFor(m, { NOVA_PRO_BEDROCK_MODEL_ID: "  " }), "us.amazon.nova-pro-v1:0");
+});
+test("BYOK pricing map covers the curated presets of all four providers", () => {
+  assert.deepEqual(Object.keys(BYOK_PRICING), ["anthropic", "openai", "gemini", "openrouter"]);
+  const rates = (p, id) => [BYOK_PRICING[p][id].inputPerMillion, BYOK_PRICING[p][id].outputPerMillion];
+  assert.deepEqual(rates("anthropic", "claude-haiku-4-5-20251001"), [1, 5]);
+  assert.deepEqual(rates("anthropic", "claude-sonnet-4-6"), [3, 15]);
+  assert.deepEqual(rates("anthropic", "claude-sonnet-5-5"), [2, 10]);
+  assert.deepEqual(rates("anthropic", "claude-haiku-5-5"), [0.1, 0.5]);
+  assert.deepEqual(rates("openai", "gpt-6.1-terra"), [1, 5]);
+  assert.deepEqual(rates("openai", "gpt-6.2-sol"), [2, 10]);
+  assert.deepEqual(rates("openai", "gpt-6-luna"), [0.1, 0.5]);
+  assert.deepEqual(rates("gemini", "gemini-3.5-flash-lite"), [0.3, 2.5]);
+  assert.deepEqual(rates("gemini", "gemini-3.1-flash-lite"), [0.25, 1.5]);
+  assert.deepEqual(rates("openrouter", "anthropic/claude-haiku-4.5"), [1, 5]);
+  assert.deepEqual(rates("openrouter", "openai/gpt-6-luna"), [0.1, 0.5]);
+  assert.deepEqual(rates("openrouter", "google/gemini-3.5-flash-lite"), [0.3, 2.5]);
+  assert.deepEqual(rates("openrouter", "deepseek/deepseek-chat-v3-0324"), [0.25, 1]);
+  assert.deepEqual(rates("openrouter", "meta-llama/llama-3.3-70b-instruct"), [0.59, 0.79]);
+  assert.equal(BYOK_PRICING.anthropic["claude-haiku-5-5"].note, "prompts up to 100k tokens");
+  assert.equal(BYOK_PRICING.openai["gpt-6-luna"].note, "short-context rate");
+});
+test("calculateByokCostUsd is exact for every priced model", () => {
+  for (const [provider, table] of Object.entries(BYOK_PRICING)) {
+    for (const [id, p] of Object.entries(table)) {
+      assert.equal(calculateByokCostUsd(provider, id, 1_000_000, 0), p.inputPerMillion, `${provider}/${id} in`);
+      assert.equal(calculateByokCostUsd(provider, id, 0, 1_000_000), p.outputPerMillion, `${provider}/${id} out`);
+      assert.equal(calculateByokCostUsd(provider, id, 0, 0), 0);
+    }
+  }
+  assert.equal(calculateByokCostUsd("openai", "gpt-6.1-terra", 1234, 567), (1234 * 1000 + 567 * 5000) / 1e9);
+  assert.equal(calculateByokCostUsd("openrouter", "meta-llama/llama-3.3-70b-instruct", 1_000_000, 1_000_000), 1.38);
+  assert.equal(calculateByokCostUsd("gemini", "gemini-3.1-flash-lite", 200_000, 100_000), 0.2);
+});
+test("an unpriced BYOK model has a null cost, never 0", () => {
+  for (const [provider, id] of [
+    ["openai", "gpt-4.1"],
+    ["openai", "gpt-4o"], // retired preset, now unpriced
+    ["openai", "gpt-4o-mini"],
+    ["anthropic", "claude-opus-4-1"],
+    ["gemini", "gemini-2.5-flash"],
+    ["openrouter", "mistralai/mistral-small"],
+    ["openrouter", "openai/gpt-4o-mini"],
+    ["openrouter", "gpt-6-luna"], // a bare ID is not the OpenRouter ID
+    ["openai", "claude-haiku-4-5-20251001"], // priced for Anthropic only
+    ["openai", "GPT-4O-MINI"],
+    ["openai", "__proto__"],
+    ["openai", "constructor"],
+    ["nope", "gpt-4o"],
+  ]) {
+    assert.equal(lookupByokPrice(provider, id), null, `${provider}/${id}`);
+    assert.equal(calculateByokCostUsd(provider, id, 5000, 700), null, `${provider}/${id}`);
+  }
+  assert.equal(calculateByokCostUsd("openai", "gpt-4.1", 0, 0), null);
+  assert.throws(() => calculateByokCostUsd("openai", "gpt-4.1", -1, 0), /non-negative/);
+  assert.throws(() => calculateByokCostUsd("openai", "gpt-4o", 1.5, 0), /non-negative/);
 });

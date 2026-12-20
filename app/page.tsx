@@ -5,7 +5,6 @@ import { CURATED_MODELS, DEFAULT_MODEL_KEY, type ModelKey } from "@/lib/cost.mjs
 import {
   BYOK_HEADERS,
   BYOK_MODEL_PRESETS,
-  BYOK_PROVIDERS,
   BYOK_PROVIDER_LABELS,
   parseModelId,
   type ByokInfo,
@@ -28,6 +27,7 @@ import Link from "next/link";
 import { SAMPLE_REPORTS } from "@/lib/sample-reports";
 import ExportBar from "./components/ExportBar";
 import { DeltaBadge, describeModelCost, KpiGrid, LessonStudio, QuestionAudit, type AuditRow } from "./components/report-parts";
+import ByokFields, { CUSTOM_MODEL } from "./components/ByokFields";
 import SaveRun from "./components/SaveRun";
 import SuiteRunner from "./components/SuiteRunner";
 import styles from "./page.module.css";
@@ -36,7 +36,6 @@ import styles from "./page.module.css";
 
 type Phase = "tests" | "before" | "lesson" | "after" | "done";
 type Mode = "hosted" | "byok";
-const CUSTOM_MODEL = "__custom__";
 
 interface QuotaInfo {
   limit: number;
@@ -372,7 +371,7 @@ export default function Home() {
     if (mode === "byok") {
       const modelId = parseModelId(preset === CUSTOM_MODEL ? customModel : preset);
       if (!modelId) {
-        setInputError("Enter a valid model ID (letters, digits and . _ : / - only, up to 100 characters).");
+        setInputError("Enter a valid model ID (letters, digits and . _ : / - only, up to 120 characters).");
         return;
       }
       if (!apiKey.trim()) {
@@ -466,7 +465,7 @@ export default function Home() {
     if (mode !== "byok") return { byok: null };
     const modelId = parseModelId(preset === CUSTOM_MODEL ? customModel : preset);
     if (!modelId) {
-      return { byok: null, error: "Enter a valid model ID (letters, digits and . _ : / - only, up to 100 characters)." };
+      return { byok: null, error: "Enter a valid model ID (letters, digits and . _ : / - only, up to 120 characters)." };
     }
     if (!apiKey.trim()) return { byok: null, error: `Enter your ${BYOK_PROVIDER_LABELS[provider]} API key.` };
     return { byok: { provider, modelId } };
@@ -515,73 +514,23 @@ export default function Home() {
       ) : (
         <fieldset className={styles.models} disabled={busy} aria-label="Bring your own key">
           <legend className={styles.srOnly}>Your provider and model</legend>
-          <div className={styles.byokGrid}>
-            <label className={styles.byokField}>
-              <span className={styles.byokLabel}>Provider</span>
-              <select
-                className={styles.select}
-                value={provider}
-                onChange={(e) => {
-                  const next = e.target.value as ByokProvider;
-                  setProvider(next);
-                  setPreset(BYOK_MODEL_PRESETS[next][0]);
-                  setCustomModel("");
-                }}
-              >
-                {BYOK_PROVIDERS.map((p) => (
-                  <option key={p} value={p}>
-                    {BYOK_PROVIDER_LABELS[p]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={styles.byokField}>
-              <span className={styles.byokLabel}>Model</span>
-              <select className={styles.select} value={preset} onChange={(e) => setPreset(e.target.value)}>
-                {BYOK_MODEL_PRESETS[provider].map((id) => (
-                  <option key={id} value={id}>
-                    {id}
-                  </option>
-                ))}
-                <option value={CUSTOM_MODEL}>Custom model ID…</option>
-              </select>
-            </label>
-            {preset === CUSTOM_MODEL && (
-              <label className={`${styles.byokField} ${styles.byokWide}`}>
-                <span className={styles.byokLabel}>Custom model ID</span>
-                <input
-                  className={`${styles.input} ${styles.mono}`}
-                  type="text"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Model ID, for example gpt-4o-mini"
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                />
-              </label>
-            )}
-            <label className={`${styles.byokField} ${styles.byokWide}`}>
-              <span className={styles.byokLabel}>{BYOK_PROVIDER_LABELS[provider]} API key</span>
-              <span className={styles.byokKeyRow}>
-                <input
-                  className={`${styles.input} ${styles.mono}`}
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={`${BYOK_PROVIDER_LABELS[provider]} API key`}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-                <button type="button" className={styles.linkButton} onClick={() => setApiKey("")} disabled={!apiKey}>
-                  Clear
-                </button>
-              </span>
-            </label>
-          </div>
+          <ByokFields
+            provider={provider}
+            onProviderChange={(next) => {
+              setProvider(next);
+              setPreset(BYOK_MODEL_PRESETS[next][0]);
+              setCustomModel("");
+            }}
+            preset={preset}
+            onPresetChange={setPreset}
+            customModel={customModel}
+            onCustomModelChange={setCustomModel}
+            apiKey={apiKey}
+            onApiKeyChange={setApiKey}
+            disabled={busy}
+          />
           <p className={styles.modelsNote}>
-            Key stays in browser memory only. Used only for this run and never saved or logged.
+            Key stays in browser memory only. Used only for this run and never saved or logged. Pricing: exact USD for recommended models, token counts only for others.
           </p>
         </fieldset>
       )}

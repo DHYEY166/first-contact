@@ -14,18 +14,21 @@ export type PayloadResult =
   | { ok: false; response: Response };
 
 export async function readPayload(request: Request): Promise<PayloadResult> {
-  const bad = (message: string): PayloadResult => ({
-    ok: false,
-    response: Response.json({ error: message }, { status: 400 }),
-  });
-
   let envelope: unknown;
   try {
     envelope = await request.json();
   } catch {
-    return bad("Invalid JSON body");
+    return badPayload("Invalid JSON body");
   }
-
+  return decodeEnvelope(envelope);
+}
+const badPayload = (message: string): PayloadResult => ({
+  ok: false,
+  response: Response.json({ error: message }, { status: 400 }),
+});
+/** Decodes an already parsed {"payload": base64} envelope. */
+export function decodeEnvelope(envelope: unknown): PayloadResult {
+  const bad = badPayload;
   const payload = (envelope as { payload?: unknown } | null)?.payload;
   if (typeof payload !== "string" || payload.length === 0) {
     return bad('Body must be {"payload": "<base64 of JSON>"}');

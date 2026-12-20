@@ -2,12 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BYOK_MODEL_PRESETS,
+  BYOK_PROVIDERS,
+  BYOK_PROVIDER_LABELS,
   createThinkingGuard,
   dropBlankAssistantText,
   extractProviderMessage,
   acceptsSamplingParams,
   modelNotFoundMessage,
   MODEL_ID_RE,
+  parseModelId,
   describeProviderError,
   redactSecret,
   rejectedKeyMessage,
@@ -50,8 +53,18 @@ test("a key alone, without provider and model, is rejected", () => {
   assert.equal(r.status, 400);
 });
 
-test("provider must be anthropic or openai", () => {
-  for (const p of ["", "bedrock", "Anthropic", "openai,anthropic"]) {
+test("all four providers are accepted", () => {
+  for (const p of ["anthropic", "openai", "gemini", "openrouter"]) {
+    const r = validateByokRequest(h({ ...good, "x-byok-provider": p }));
+    assert.equal(r.ok, true, p);
+    assert.equal(r.byok.provider, p);
+  }
+  assert.deepEqual([...BYOK_PROVIDERS], ["anthropic", "openai", "gemini", "openrouter"]);
+  assert.equal(BYOK_PROVIDER_LABELS.gemini, "Google Gemini");
+  assert.equal(BYOK_PROVIDER_LABELS.openrouter, "OpenRouter");
+});
+test("an unknown provider is rejected", () => {
+  for (const p of ["", "bedrock", "Anthropic", "openai,anthropic", "google", "Gemini", "open-router"]) {
     const r = validateByokRequest(h({ ...good, "x-byok-provider": p }));
     assert.equal(r.ok, false, p);
     assert.equal(r.status, 400);
@@ -60,7 +73,7 @@ test("provider must be anthropic or openai", () => {
 });
 
 test("model ID follows the allowed pattern", () => {
-  const bad = ["", "   ", "has space", "semi;colon", "a".repeat(101), "../../etc", "model\u00e9", "a?b=c"];
+  const bad = ["", "   ", "has space", "semi;colon", "a".repeat(121), "../../etc", "model\u00e9", "a?b=c"];
   for (const m of bad) {
     // Headers rejects raw non-latin1 and control chars, so build a plain header-like object.
     const headers = { get: (n) => ({ ...good, "x-byok-model": m })[n] ?? null };
@@ -68,7 +81,7 @@ test("model ID follows the allowed pattern", () => {
     if (m === "../../etc") assert.equal(r.ok, true, "dots and slashes are in the allowed set");
     else assert.equal(r.ok, false, JSON.stringify(m));
   }
-  for (const m of ["gpt-4o", "claude-sonnet-4-5-20250929", "ft:gpt-4o:org:name:id", "org/model.v1_2".replace("_", "-"), "a".repeat(100)]) {
+  for (const m of ["gpt-4o", "claude-sonnet-4-5-20250929", "ft:gpt-4o:org:name:id", "org/model.v1_2".replace("_", "-"), "a".repeat(100), "a".repeat(120), "anthropic/claude-haiku-4.5", "meta-llama/llama-3.3-70b-instruct", "openai/gpt-4o:extended"]) {
     assert.equal(validateByokRequest(h({ ...good, "x-byok-model": m })).ok, true, m);
   }
 });
@@ -128,6 +141,16 @@ test("redactSecret removes every occurrence", () => {
   assert.equal(redactSecret("nothing", ""), "nothing");
 });
 
+test("custom model IDs: 1 to 120 characters of letters, digits and . _ : / -", () => {
+  for (const ok of ["a", "a".repeat(120), "x/y:z.w_v-1"]) assert.match(ok, MODEL_ID_RE);
+  for (const bad of ["", "a".repeat(121), "a b", "a;b", "a\nb", "a$b", "a@b", "é"]) assert.doesNotMatch(bad, MODEL_ID_RE, JSON.stringify(bad));
+  assert.equal(parseModelId("  gpt-4o  "), "gpt-4o");
+  assert.equal(parseModelId("   "), null);
+  assert.equal(parseModelId("a".repeat(121)), null);
+  assert.equal(parseModelId(42), null);
+  const r = validateByokRequest(h({ ...good, "x-byok-provider": "openrouter", "x-byok-model": "  vendor/some-new-model:free " }));
+  assert.deepEqual(r.byok, { provider: "openrouter", modelId: "vendor/some-new-model:free", apiKey: "sk-ant-secret-123" });
+});
 test("presets list the requested models, defaults first", () => {
   assert.deepEqual(BYOK_MODEL_PRESETS.anthropic, [
     "claude-haiku-4-5-20251001",
@@ -135,7 +158,39 @@ test("presets list the requested models, defaults first", () => {
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
   ]);
-  assert.deepEqual(BYOK_MODEL_PRESETS.openai, ["gpt-4.1-mini", "gpt-4o-mini", "gpt-5-mini", "gpt-4o"]);
+  assert.deepEqual(BYOK_MODEL_PRESETS.openai, ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]);
+  assert.deepEqual(BYOK_MODEL_PRESETS.gemini, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+  assert.deepEqual(BYOK_MODEL_PRESETS.openrouter, [
+    "anthropic/claude-haiku-4.5",
+    "openai/gpt-6-luna",
+    "google/gemini-3.5-flash-lite",
+    "deepseek/deepseek-chat-v3-0324",
+    "meta-llama/llama-3.3-70b-instruct",
+  ]);
+});
+test("sampling rules follow the vendor behind an OpenRouter model", () => {
+  assert.equal(acceptsSamplingParams("openrouter", "openai/gpt-5-mini"), false);
+  assert.equal(acceptsSamplingParams("openrouter", "openai/o3-mini"), false);
+  assert.equal(acceptsSamplingParams("openrouter", "anthropic/claude-sonnet-5.5"), false);
+  assert.equal(acceptsSamplingParams("openai", "gpt-6-luna"), false);
+  assert.equal(acceptsSamplingParams("openrouter", "openai/gpt-6-luna"), false);
+  assert.equal(acceptsSamplingParams("openrouter", "openai/gpt-4o-mini"), true);
+  assert.equal(acceptsSamplingParams("openrouter", "anthropic/claude-haiku-4.5"), true);
+  assert.equal(acceptsSamplingParams("openrouter", "deepseek/deepseek-chat-v3-0324"), true);
+  assert.equal(acceptsSamplingParams("openrouter", "no-vendor-model"), true);
+  assert.equal(acceptsSamplingParams("gemini", "gemini-3.5-flash-lite"), true);
+});
+test("error text for the new providers names them and never carries the key", () => {
+  const KEY = "AIzaSyD-very-secret-key-1234567890";
+  assert.match(rejectedKeyMessage("gemini"), /Google Gemini/);
+  assert.match(describeProviderError("openrouter", "m/x", 401), /OpenRouter/);
+  assert.match(describeProviderError("openrouter", "m/x", 404), /does not recognize model "m\/x"/);
+  const body = JSON.stringify({ error: { message: `API key not valid: ${KEY}. Also AIzaSyA1b2C3d4E5f6G7 and sk-or-v1-abcdef123456 echoed` } });
+  const detail = extractProviderMessage(body, KEY);
+  assert.ok(!detail.includes(KEY));
+  assert.ok(!/AIzaSy|sk-or-v1/.test(detail), detail);
+  const msg = describeProviderError("gemini", "gemini-3.5-flash-lite", 400, detail);
+  assert.ok(!msg.includes(KEY));
 });
 
 test("temperature is omitted for models that reject sampling parameters", () => {

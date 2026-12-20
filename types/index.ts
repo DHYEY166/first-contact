@@ -9,13 +9,14 @@ export interface HostedUsage {
   costUsd: number;
   billing?: undefined;
 }
-// Real token usage of one BYOK call. There is no dollar figure: the provider bills the caller's own key.
+// Real token usage of one BYOK call, billed by the provider to the caller's own key. costUsd is exact for a
+// model in the BYOK pricing map and null for any other model (unpriced, shown as "Custom rate").
 export interface ByokUsage {
   modelKey: string; // the model ID the caller chose
   provider: ByokProvider;
   inputTokens: number;
   outputTokens: number;
-  costUsd: null;
+  costUsd: number | null;
   billing: "byok";
 }
 export type Usage = HostedUsage | ByokUsage;

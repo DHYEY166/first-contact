@@ -121,7 +121,7 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
         all={{ before: s.allBefore, after: s.allAfter, total: s.allTotal }}
         overlapCount={overlapTotal}
         model={modelLabel(suite.agent_model)}
-        cost={s.totalCostUsd === null ? "Your key" : formatCostUsd(s.totalCostUsd)}
+        cost={s.totalCostUsd === null ? "Custom rate" : formatCostUsd(s.totalCostUsd)}
         costSub={s.totalCostUsd === null ? "Billed to the runner's own API key" : "Total run cost"}
       />
       <section className={styles.section} aria-label="Per-URL results">

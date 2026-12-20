@@ -55,7 +55,13 @@ export function describeModelCost(agentModel?: ModelKey, byok?: ByokInfo, runCos
     : undefined;
   if (byok) {
     const provider = BYOK_PROVIDER_LABELS[byok.provider];
-    return { model: byok.modelId, modelSub: provider, cost: "Your key", costSub: tokens ? `Billed to your ${provider} key · ${tokens}` : `Billed to your ${provider} key` };
+    const billed = `Billed to your ${provider} key`;
+    if (!runCost) return { model: byok.modelId, modelSub: provider, cost: "Not recorded", costSub: billed };
+    // A model outside the pricing map has real token counts but no exact rate: show that, never $0.00.
+    if (runCost.costUsd === null) {
+      return { model: byok.modelId, modelSub: provider, cost: "Custom rate", costSub: `${billed} · no exact USD rate · ${tokens}` };
+    }
+    return { model: byok.modelId, modelSub: provider, cost: formatCostUsd(runCost.costUsd), costSub: `${billed} · ${tokens}` };
   }
   const model = agentModel ? resolveCuratedModel(agentModel) : null;
   return {

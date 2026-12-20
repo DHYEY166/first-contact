@@ -404,6 +404,19 @@
   display: flex;
   gap: 0.6rem;
 }
+.byokError {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.82rem;
+  color: var(--fail);
+  background: var(--fail-bg);
+  border-radius: 8px;
+}
+.byokHint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
 
 /* ── Sections and panels ── */
 .section,

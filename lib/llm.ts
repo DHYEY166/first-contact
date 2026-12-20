@@ -1,6 +1,6 @@
 // Server-side only — never import from client components.
 // Picks the language model for one request: hosted AWS Bedrock by default, or the caller's own
-// Anthropic / OpenAI key (BYOK) when the x-byok-* headers are present.
+// Anthropic / OpenAI / Google Gemini / OpenRouter key (BYOK) when the x-byok-* headers are present.
 import { APICallError, wrapLanguageModel, type LanguageModel } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -17,6 +17,7 @@ import {
   type ByokConfig,
   type ByokInfo,
 } from "@/lib/byok.mjs";
+import { COMPAT_BASE_URLS, OPENROUTER_TITLE } from "@/lib/byok-models.mjs";
 import { getModel, model as defaultModel } from "@/lib/bedrock";
 
 /** The provider refused the caller's key (HTTP 401 or 403). Routes answer this with HTTP 401. */
@@ -51,13 +52,16 @@ function sanitizeError(err: unknown, cfg: ByokConfig): unknown {
   if (APICallError.isInstance(err)) {
     if (err.statusCode === 401 || err.statusCode === 403) return new ByokAuthError(cfg.provider);
     if (err.statusCode === 404) return new ByokModelNotFoundError(cfg.provider, cfg.modelId);
+    const detail = err.statusCode === 400 ? extractProviderMessage(err.responseBody, cfg.apiKey) : "";
+    // Gemini answers an invalid key with HTTP 400 ("API key not valid"), not 401.
+    if (cfg.provider === "gemini" && /api[ _-]?key/i.test(detail)) return new ByokAuthError(cfg.provider);
     return new APICallError({
       message: describeProviderError(
         cfg.provider,
         cfg.modelId,
         err.statusCode,
         // Only an HTTP 400 carries the provider's reason, cleaned of any key text. Other bodies stay hidden.
-        err.statusCode === 400 ? extractProviderMessage(err.responseBody, cfg.apiKey) : undefined
+        err.statusCode === 400 ? detail : undefined
       ),
       url: "",
       requestBodyValues: undefined,
@@ -71,10 +75,20 @@ function sanitizeError(err: unknown, cfg: ByokConfig): unknown {
 
 /** A model bound to this one request's key. The provider instance is never cached or shared. */
 function createByokModel(cfg: ByokConfig): LanguageModel {
+  // Gemini and OpenRouter speak OpenAI-style Chat Completions at their own base URLs, so the OpenAI
+  // provider is reused with `.chat` (the Chat Completions API). No new SDK.
   const raw =
     cfg.provider === "anthropic"
       ? createAnthropic({ apiKey: cfg.apiKey })(cfg.modelId)
-      : createOpenAI({ apiKey: cfg.apiKey })(cfg.modelId);
+      : cfg.provider === "gemini"
+        ? createOpenAI({ apiKey: cfg.apiKey, baseURL: COMPAT_BASE_URLS.gemini }).chat(cfg.modelId)
+        : cfg.provider === "openrouter"
+          ? createOpenAI({
+              apiKey: cfg.apiKey,
+              baseURL: COMPAT_BASE_URLS.openrouter,
+              headers: { "X-Title": OPENROUTER_TITLE },
+            }).chat(cfg.modelId)
+          : createOpenAI({ apiKey: cfg.apiKey })(cfg.modelId);
   // One guard per request and model: it follows the steps of one tool loop (see createThinkingGuard).
   const thinkingGuard = cfg.provider === "anthropic" ? createThinkingGuard() : null;
   return wrapLanguageModel({

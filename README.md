@@ -10,7 +10,7 @@ No sign-in required:
 
 - Instant sample reports: `/samples/amplify-gen3`, `/samples/better-auth`, `/samples/supabase-cli`
 - Single-URL hosted tests: 5 per day
-- Bring Your Own Key (BYOK) runs: unlimited, Anthropic or OpenAI. The key is kept only in browser React state and is never stored or logged.
+- Bring Your Own Key (BYOK) runs: unlimited, with Anthropic, OpenAI, Google Gemini or OpenRouter. The key is kept only in browser React state and is never stored or logged.
 
 Sign in with email verification to unlock:
 
@@ -28,7 +28,22 @@ Sign in with email verification to unlock:
 5. Lesson run: the agent answers the hidden questions again with the lesson.
 6. Overlap check: an automated check compares the lesson with the hidden questions' facts, so reported score lifts are honest.
 
-Hosted runs use curated AWS Bedrock models in `us-east-1`: Claude Haiku 4.5, Amazon Nova Pro, and Amazon Nova Lite. Each run tracks real token usage and exact USD cost. BYOK is also supported.
+Hosted runs use curated AWS Bedrock models in `us-east-1`: Claude Haiku 4.5, Amazon Nova Pro, and Amazon Nova Lite. Each run tracks real token usage and exact USD cost. BYOK is also supported (see below).
+
+## Bring Your Own Key (BYOK)
+Switch to "Bring your own key" in the Model & key panel (single-URL and Docs Suite forms share it). Supported providers:
+
+| Provider | Chat API | Live models list |
+| --- | --- | --- |
+| Anthropic | Messages API | `GET https://api.anthropic.com/v1/models` |
+| OpenAI | Chat Completions | `GET https://api.openai.com/v1/models` (text and chat models only) |
+| Google Gemini | OpenAI-compatible Chat Completions | `GET https://generativelanguage.googleapis.com/v1beta/openai/models` (`gemini-*` chat models, `models/` prefix removed) |
+| OpenRouter | OpenAI-compatible Chat Completions | `GET https://openrouter.ai/api/v1/models` (text-in, text-out models) |
+
+- Enter a key, then press "Load my models" to list the models your account can use. The dropdown shows "Recommended (exact USD cost)" first and "All account models" after loading. A quick filter appears when the list has more than 15 models.
+- Choose "Custom model ID..." to type any model ID without loading. Valid IDs are 1 to 120 characters from `a-z A-Z 0-9 . _ : / -`.
+- Curated models carry exact USD pricing (`BYOK_PRICING` in `lib/cost.mjs`). Any other model records real input and output token counts and shows "Custom rate" instead of a dollar figure, never $0.00. Some curated rates (Claude Haiku 5.5 and the GPT-6 models) apply only to short prompts, and the model label says so.
+- `POST /api/byok/models` takes `{ provider, apiKey }` in the request body (never the URL), calls the provider with a 10 second timeout, and returns `{ models: [{ id, label, curated }] }` with curated models first. It answers 400 for a bad request, 401 for a rejected key and 502 for a provider failure, with fixed error text. The key is never stored, logged or echoed.
 
 ## Verified Benchmark Results
 
@@ -78,10 +93,11 @@ Tests (Node's built-in test runner):
 | Script | Tests |
 | --- | --- |
 | `npm run test:trim` | 4 |
-| `npm run test:cost` | 7 |
+| `npm run test:cost` | 10 |
 | `npm run test:domain` | 3 |
 | `npm run test:password` | 6 |
-| `npm run test:byok` | 25 |
+| `npm run test:byok` | 29 |
+| `npm run test:models` | 18 |
 | `npm run test:quota` | 14 |
 | `npm run test:exports` | 8 |
 | `npm run test:samples` | 7 |

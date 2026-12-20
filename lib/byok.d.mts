@@ -1,4 +1,4 @@
-export type ByokProvider = "anthropic" | "openai";
+export type ByokProvider = "anthropic" | "openai" | "gemini" | "openrouter";
 export interface ByokConfig {
   provider: ByokProvider;
   modelId: string;
@@ -17,6 +17,7 @@ export const BYOK_PROVIDER_LABELS: Readonly<Record<ByokProvider, string>>;
 export const BYOK_HEADERS: Readonly<{ provider: "x-byok-provider"; model: "x-byok-model"; apiKey: "x-byok-api-key" }>;
 export const BYOK_MODEL_PRESETS: Readonly<Record<ByokProvider, readonly string[]>>;
 export const MODEL_ID_RE: RegExp;
+export const MAX_MODEL_ID_CHARS: number;
 export const MAX_API_KEY_CHARS: number;
 export function isByokProvider(value: unknown): value is ByokProvider;
 export function parseModelId(value: unknown): string | null;
