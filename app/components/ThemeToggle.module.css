@@ -1,0 +1,34 @@
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.toggle:hover {
+  color: var(--text);
+  background: var(--recessed);
+}
+.toggle:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+/* Show the icon of the theme you would switch to. */
+.sun {
+  display: none;
+}
+.moon {
+  display: block;
+}
+:global(:root[data-theme="dark"]) .sun {
+  display: block;
+}
+:global(:root[data-theme="dark"]) .moon {
+  display: none;
+}

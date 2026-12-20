@@ -1,49 +1,126 @@
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Design tokens. The theme is set by data-theme on <html> (see the inline script in layout.tsx). */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #faf9f7;
+  --card: #ffffff;
+  --recessed: #f3f1ec;
+  --code-bg: #f3f1ec;
+  --border: #e5e3dd;
+  --text: #141413;
+  --text-2: #575652;
+  --muted: #85837d;
+  --btn-bg: #141413;
+  --btn-fg: #ffffff;
+  --btn-hover: #2a2a28;
+  --pass: #15803d;
+  --pass-bg: #ecfdf3;
+  --fail: #b91c1c;
+  --fail-bg: #fef2f2;
+  --warn: #b45309;
+  --warn-bg: #fffbeb;
+  --header-bg: rgba(250, 249, 247, 0.82);
+  --shadow: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --accent: #141413;
+  --accent-text: #ffffff;
 }
-
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0b;
+  --card: #111113;
+  --recessed: #18181b;
+  --code-bg: #18181b;
+  --border: #242429;
+  --text: #f4f4f5;
+  --text-2: #a1a1aa;
+  --muted: #71717a;
+  --btn-bg: #f4f4f5;
+  --btn-fg: #0a0a0b;
+  --btn-hover: #e4e4e7;
+  --pass: #4ade80;
+  --pass-bg: rgba(74, 222, 128, 0.1);
+  --fail: #f87171;
+  --fail-bg: rgba(248, 113, 113, 0.1);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.1);
+  --header-bg: rgba(10, 10, 11, 0.8);
+  --shadow: none;
+  --accent: #f4f4f5;
+  --accent-text: #0a0a0b;
+}
+/* Without JavaScript the inline script never runs, so follow the OS setting. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0a0a0b;
+    --card: #111113;
+    --recessed: #18181b;
+    --code-bg: #18181b;
+    --border: #242429;
+    --text: #f4f4f5;
+    --text-2: #a1a1aa;
+    --muted: #71717a;
+    --btn-bg: #f4f4f5;
+    --btn-fg: #0a0a0b;
+    --btn-hover: #e4e4e7;
+    --pass: #4ade80;
+    --pass-bg: rgba(74, 222, 128, 0.1);
+    --fail: #f87171;
+    --fail-bg: rgba(248, 113, 113, 0.1);
+    --warn: #fbbf24;
+    --warn-bg: rgba(251, 191, 36, 0.1);
+    --header-bg: rgba(10, 10, 11, 0.8);
+    --shadow: none;
+    --accent: #f4f4f5;
+    --accent-text: #0a0a0b;
   }
 }
-
 html {
   height: 100%;
 }
-
 html,
 body {
   max-width: 100vw;
   overflow-x: hidden;
 }
-
 body {
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss03";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
-
 * {
   box-sizing: border-box;
   padding: 0;
   margin: 0;
 }
-
 a {
   color: inherit;
   text-decoration: none;
 }
-
-@media (prefers-color-scheme: dark) {
-  html {
-    color-scheme: dark;
-  }
+::selection {
+  background: var(--text);
+  color: var(--bg);
+}
+.site-main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+.site-footer {
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+.site-footer p {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem;
+  font-size: 0.8rem;
+  color: var(--muted);
 }

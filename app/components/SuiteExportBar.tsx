@@ -59,22 +59,30 @@ export default function SuiteExportBar({ suite }: { suite: SuiteExportData }) {
   };
   return (
     <div className={styles.exportBar} role="group" aria-label="Export">
-      <span className={styles.exportLabel}>Export</span>
-      <button type="button" className={styles.copy} onClick={() => download(suite, "skill", skill())}>
-        Download SKILL.md
-      </button>
-      <button type="button" className={styles.copy} onClick={() => download(suite, "llms", buildCombinedLlmsTxt(suite))}>
-        Download llms.txt
+      <button type="button" className={styles.copy} onClick={copySkill} aria-live="polite">
+        {copied ? "Copied" : "Copy SKILL.md"}
       </button>
       <button
         type="button"
         className={styles.copy}
+        aria-label="Download SKILL.md"
+        onClick={() => download(suite, "skill", skill())}>
+        SKILL.md
+      </button>
+      <button
+        type="button"
+        className={styles.copy}
+        aria-label="Download llms.txt"
+        onClick={() => download(suite, "llms", buildCombinedLlmsTxt(suite))}>
+        llms.txt
+      </button>
+      <button
+        type="button"
+        className={styles.copy}
+        aria-label="Download JSON"
         onClick={() => download(suite, "report", JSON.stringify(buildCombinedSuiteJson(suite, suite.items), null, 2) + "\n")}
       >
-        Download JSON
-      </button>
-      <button type="button" className={styles.copy} onClick={copySkill} aria-live="polite">
-        {copied ? "Copied" : "Copy SKILL.md"}
+        JSON
       </button>
     </div>
   );

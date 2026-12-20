@@ -1,0 +1,119 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: 56px;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  -webkit-backdrop-filter: saturate(160%) blur(10px);
+  backdrop-filter: saturate(160%) blur(10px);
+}
+.inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  max-width: 1040px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  color: var(--text);
+}
+.wordmark {
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.badge {
+  padding: 0.12rem 0.4rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.62rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.link {
+  padding: 0.35rem 0.6rem;
+  font-size: 0.875rem;
+  color: var(--text-2);
+  border-radius: 6px;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+.link:hover,
+.linkActive {
+  color: var(--text);
+}
+.nav > button:first-of-type,
+.nav > a:last-child {
+  margin-left: 0.25rem;
+}
+.email {
+  max-width: 12rem;
+  margin-left: 0.5rem;
+  overflow: hidden;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account {
+  padding: 0.3rem 0.7rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+.account:hover {
+  background: var(--recessed);
+}
+.link:focus-visible,
+.account:focus-visible,
+.brand:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+@media (max-width: 860px) {
+  .email {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .badge {
+    display: none;
+  }
+  .inner {
+    padding: 0 1rem;
+  }
+}
+@media (max-width: 400px) {
+  .wordmark {
+    display: none;
+  }
+  .link {
+    padding: 0.35rem 0.4rem;
+  }
+}

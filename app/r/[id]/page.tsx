@@ -5,8 +5,8 @@ import { connection } from "next/server";
 import { createServerBackend } from "@/lib/backend";
 import { RUN_ID_RE, type SavedRun } from "@/lib/saved-run";
 import RunReport from "../../components/RunReport";
+import { ReportHeader } from "../../components/report-parts";
 import styles from "../../page.module.css";
-import account from "../../account.module.css";
 
 // Anyone with the link can read this page. Keep shared reports out of search results.
 export const metadata: Metadata = {
@@ -39,9 +39,14 @@ export default async function ReportPage(props: PageProps<"/r/[id]">) {
 
   return (
     <main className={styles.page}>
-      <Link href="/" className={account.backLink}>
-        ← Run your own test
-      </Link>
+      <ReportHeader
+        crumbs={[{ label: "Benchmark", href: "/" }, { label: "Report" }]}
+        actions={
+          <Link href="/" className={styles.linkButton}>
+            Run your own test
+          </Link>
+        }
+      />
       {"run" in result ? (
         <RunReport run={result.run} />
       ) : (

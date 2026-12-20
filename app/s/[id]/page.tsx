@@ -7,11 +7,11 @@ import { resolveCuratedModel, formatCostUsd } from "@/lib/cost.mjs";
 import { BYOK_PROVIDER_LABELS, isByokProvider } from "@/lib/byok.mjs";
 import { readReportMeta, RUN_ID_RE, type SavedRun } from "@/lib/saved-run";
 import type { SavedSuite } from "@/lib/saved-suite";
-import { computeSuiteSummary, type SuiteItem } from "@/lib/suite.mjs";
+import { buildCombinedSkillMd, computeSuiteSummary, type SuiteItem } from "@/lib/suite.mjs";
 import { trendClass } from "@/lib/trend";
 import SuiteExportBar from "../../components/SuiteExportBar";
+import { KpiGrid, LessonStudio, ReportHeader } from "../../components/report-parts";
 import styles from "../../page.module.css";
-import account from "../../account.module.css";
 
 // Anyone with the link can read this page. Keep shared reports out of search results.
 export const metadata: Metadata = {
@@ -88,11 +88,9 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
   if ("unavailable" in result) {
     return (
       <main className={styles.page}>
-        <Link href="/" className={account.backLink}>
-          ← Run another test
-        </Link>
-        <h1 className={styles.title}>Report unavailable</h1>
-        <p className={styles.subtitle}>
+        <ReportHeader crumbs={[{ label: "Benchmark", href: "/" }, { label: "Suite report" }]} />
+        <h1 className={styles.reportTitle}>Report unavailable</h1>
+        <p className={styles.reportMeta}>
           This report could not be loaded right now. Try again in a minute. The link is still valid.
         </p>
       </main>
@@ -101,66 +99,54 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
   const { suite, items } = result;
   const s = computeSuiteSummary(items);
   const createdAt = new Date(suite.created_at).toISOString();
+  const overlapTotal = items.reduce((t, i) => t + (i.status === "ok" ? (i.overlapCount ?? 0) : 0), 0);
+  const exportData = { id: suite.id, name: suite.name, agentModel: suite.agent_model, createdAt, items };
   return (
     <main className={styles.page}>
-      <Link href="/" className={account.backLink}>
-        ← Run another test
-      </Link>
-      <h1 className={styles.title}>{suite.name}</h1>
-      <p className={account.reportMeta}>
-        Docs suite · saved {createdAt.slice(0, 10)} · {modelLabel(suite.agent_model)} · {s.succeededCount} of{" "}
-        {items.length} URLs succeeded
+      <ReportHeader
+        crumbs={[{ label: "Benchmark", href: "/" }, { label: "Suite report" }]}
+        actions={
+          <Link href="/" className={styles.linkButton}>
+            Run another test
+          </Link>
+        }
+      />
+      <h1 className={styles.reportTitle}>{suite.name}</h1>
+      <p className={styles.reportMeta}>
+        Docs suite · saved {createdAt.slice(0, 10)} · {s.succeededCount} of {items.length} URLs succeeded
       </p>
-
-      <section className={`${styles.card} ${styles.score}`} aria-label="Suite score">
-        <div className={styles.scoreLabel}>Clean score across {s.succeededCount} succeeded URLs</div>
-        {s.cleanTotal > 0 ? (
-          <>
-            <div className={styles.scoreRow}>
-              <span className={`${styles.scoreNum} ${styles.scoreBefore}`}>
-                {s.cleanBefore}/{s.cleanTotal}
-              </span>
-              <span className={styles.scoreArrow} aria-label="to">
-                →
-              </span>
-              <span className={`${styles.scoreNum} ${styles[trendClass(s.cleanBefore, s.cleanAfter)]}`}>
-                {s.cleanAfter}/{s.cleanTotal}
-              </span>
-            </div>
-            <div className={styles.scoreNote}>before the lessons → after the lessons</div>
-          </>
-        ) : (
-          <div className={styles.scoreNote}>Every hidden question overlaps with a lesson, so there is no clean score.</div>
-        )}
-        <div className={styles.fullScore}>
-          All {s.allTotal} hidden questions: {s.allBefore}/{s.allTotal} → {s.allAfter}/{s.allTotal}
+      <KpiGrid
+        plural
+        clean={{ before: s.cleanBefore, after: s.cleanAfter, total: s.cleanTotal }}
+        all={{ before: s.allBefore, after: s.allAfter, total: s.allTotal }}
+        overlapCount={overlapTotal}
+        model={modelLabel(suite.agent_model)}
+        cost={s.totalCostUsd === null ? "Your key" : formatCostUsd(s.totalCostUsd)}
+        costSub={s.totalCostUsd === null ? "Billed to the runner's own API key" : "Total run cost"}
+      />
+      <section className={styles.section} aria-label="Per-URL results">
+        <div className={styles.sectionHead}>
+          <h2 className={styles.sectionTitle}>Results by URL</h2>
+          <span className={styles.sectionNote}>{items.length} URLs</span>
         </div>
-        <div className={styles.fullScore}>
-          Total run cost:{" "}
-          {s.totalCostUsd === null ? "Billed to the runner's own API key (BYOK)" : formatCostUsd(s.totalCostUsd)}
-        </div>
-      </section>
-
-      <section className={styles.card} aria-label="Per-URL results">
-        <div className={styles.cardTitle}>Results by URL</div>
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
+        <div className={`${styles.panel} ${styles.tableWrap}`}>
+          <table className={styles.auditTable}>
             <thead>
               <tr>
                 <th>URL</th>
-                <th className={`${styles.colResult} ${styles.nowrap}`}>Clean score</th>
-                <th className={`${styles.colResult} ${styles.nowrap}`}>Overlap</th>
-                <th className={`${styles.colResult} ${styles.nowrap}`}>Cost</th>
-                <th className={styles.nowrap}>Report</th>
+                <th className={`${styles.colWide} ${styles.nowrap}`}>Clean score</th>
+                <th className={`${styles.colWide} ${styles.nowrap}`}>Overlap</th>
+                <th className={`${styles.colWide} ${styles.nowrap}`}>Cost</th>
+                <th className={`${styles.colWide} ${styles.nowrap}`}>Report</th>
               </tr>
             </thead>
             <tbody>
               {items.map((i) => (
                 <tr key={i.url}>
-                  <td className={styles.suiteLink}>{i.url}</td>
+                  <td className={`${styles.suiteLink} ${styles.mono}`}>{i.url}</td>
                   {i.status === "ok" ? (
                     <>
-                      <td className={`${styles.colResult} ${styles.nowrap}`}>
+                      <td className={`${styles.colWide} ${styles.nowrap} ${styles.num}`}>
                         {(i.cleanTotal ?? 0) > 0 ? (
                           <>
                             {i.cleanBefore}/{i.cleanTotal} →{" "}
@@ -172,12 +158,14 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
                           "n/a"
                         )}
                       </td>
-                      <td className={`${styles.colResult} ${styles.nowrap}`}>{i.overlapCount}</td>
-                      <td className={`${styles.colResult} ${styles.nowrap}`}>
+                      <td className={`${styles.colWide} ${styles.nowrap} ${styles.num}`}>{i.overlapCount}</td>
+                      <td className={`${styles.colWide} ${styles.nowrap} ${styles.num}`}>
                         {typeof i.costUsd === "number" ? formatCostUsd(i.costUsd) : "–"}
                       </td>
-                      <td className={styles.nowrap}>
-                        <Link href={`/r/${i.runId}`}>View full report</Link>
+                      <td className={`${styles.colWide} ${styles.nowrap}`}>
+                        <Link href={`/r/${i.runId}`} className={styles.textLink}>
+                          View report
+                        </Link>
                       </td>
                     </>
                   ) : (
@@ -191,14 +179,15 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
           </table>
         </div>
       </section>
-
       {s.succeededCount > 0 && (
-        <section className={styles.card} aria-label="Combined exports">
-          <div className={styles.cardTitle}>Combined exports</div>
-          <SuiteExportBar suite={{ id: suite.id, name: suite.name, agentModel: suite.agent_model, createdAt, items }} />
-        </section>
+        <LessonStudio
+          label="Combined exports"
+          title="Export Studio"
+          note="Combined output for every URL that succeeded"
+          text={buildCombinedSkillMd(exportData)}
+          actions={<SuiteExportBar suite={exportData} />}
+        />
       )}
-
     </main>
   );
 }

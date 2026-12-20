@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CURATED_MODELS, DEFAULT_MODEL_KEY, formatRates, type ModelKey } from "@/lib/cost.mjs";
+import { CURATED_MODELS, DEFAULT_MODEL_KEY, type ModelKey } from "@/lib/cost.mjs";
 import {
   BYOK_HEADERS,
   BYOK_MODEL_PRESETS,
@@ -21,14 +21,13 @@ import type {
   Usage,
 } from "@/types";
 import { ApiError, post, type ErrorKind } from "@/lib/client-api";
-import { addUsage, clearPendingRun, readPendingRun, type QResult, type RunData } from "@/lib/saved-run";
+import { addUsage, clearPendingRun, readPendingRun, type RunData } from "@/lib/saved-run";
 import { useSession } from "@/lib/use-session";
 import { exportReportFromRun } from "@/lib/export-report";
 import Link from "next/link";
 import { SAMPLE_REPORTS } from "@/lib/sample-reports";
-import AuthBar from "./components/AuthBar";
 import ExportBar from "./components/ExportBar";
-import RunCostCard from "./components/RunCostCard";
+import { DeltaBadge, describeModelCost, KpiGrid, LessonStudio, QuestionAudit, type AuditRow } from "./components/report-parts";
 import SaveRun from "./components/SaveRun";
 import SuiteRunner from "./components/SuiteRunner";
 import styles from "./page.module.css";
@@ -93,20 +92,42 @@ const PHASE_LABELS: Record<Phase, string> = {
 
 // ── Small components ──────────────────────────────────────────────────────────
 
-function Pill({ result, pending }: { result?: QResult; pending: "wait" | "active" }) {
-  if (result?.pass === true) return <span className={`${styles.pill} ${styles.pillPass}`}>Pass</span>;
-  if (result?.pass === false) return <span className={`${styles.pill} ${styles.pillFail}`}>Fail</span>;
-  return (
-    <span className={`${styles.pill} ${styles.pillWait}`} aria-label={pending === "active" ? "In progress" : "Waiting"}>
-      {pending === "active" ? <span className={styles.spin}>⟳</span> : "–"}
-    </span>
-  );
-}
+/** Compact price line, for example "$1.10 / $5.50 per 1M". */
+const formatRatesCompact = (m: { inputPerMillion: number; outputPerMillion: number }) =>
+  `$${m.inputPerMillion.toFixed(2)} / $${m.outputPerMillion.toFixed(2)} per 1M`;
 
 type StepState = "pending" | "active" | "done" | "error";
 
+function StepIcon({ state }: { state: StepState }) {
+  const common = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+  if (state === "done")
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="8" r="6.2" />
+        <path d="M5.2 8.2l2 2 3.6-4" />
+      </svg>
+    );
+  if (state === "error")
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="8" r="6.2" />
+        <path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" />
+      </svg>
+    );
+  if (state === "active")
+    return (
+      <svg {...common} className={styles.spin}>
+        <path d="M8 1.8a6.2 6.2 0 1 0 6.2 6.2" />
+      </svg>
+    );
+  return (
+    <svg {...common}>
+      <circle cx="8" cy="8" r="6.2" strokeDasharray="2 2.4" />
+    </svg>
+  );
+}
+
 function Step({ state, label, count }: { state: StepState; label: string; count?: string }) {
-  const icon = state === "done" ? "✓" : state === "error" ? "✕" : state === "active" ? "⟳" : "○";
   const cls =
     state === "done" ? styles.stepDone
     : state === "active" ? styles.stepActive
@@ -114,8 +135,8 @@ function Step({ state, label, count }: { state: StepState; label: string; count?
     : styles.stepPending;
   return (
     <li className={`${styles.step} ${cls}`}>
-      <span className={`${styles.stepIcon} ${state === "active" ? styles.spin : ""}`} aria-hidden>
-        {icon}
+      <span className={styles.stepIcon}>
+        <StepIcon state={state} />
       </span>
       <span>{label}</span>
       {count && <span className={styles.stepCount}>{count}</span>}
@@ -141,7 +162,7 @@ function CopyButton({ text }: { text: string }) {
   };
   return (
     <button type="button" className={styles.copy} onClick={copy}>
-      {copied ? "Copied" : "Copy lesson"}
+      {copied ? "Copied" : "Copy SKILL.md"}
     </button>
   );
 }
@@ -452,53 +473,49 @@ export default function Home() {
   };
 
   const picker = (
-    <>
-      <div className={styles.modeTabs} role="group" aria-label="Model source">
-        {(["hosted", "byok"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            className={`${styles.modeTab} ${mode === m ? styles.modeTabActive : ""}`}
-            aria-pressed={mode === m}
-            disabled={busy}
-            onClick={() => setMode(m)}
-          >
-            {m === "hosted" ? "Hosted (AWS Bedrock)" : "Bring your own key"}
-          </button>
-        ))}
+    <div className={styles.modelSection}>
+      <div className={styles.modelSectionHead}>
+        <span className={styles.sectionLabel}>Model &amp; key</span>
+        <div className={styles.segmented} role="group" aria-label="Model source">
+          {(["hosted", "byok"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`${styles.segment} ${mode === m ? styles.segmentActive : ""}`}
+              aria-pressed={mode === m}
+              disabled={busy}
+              onClick={() => setMode(m)}
+            >
+              {m === "hosted" ? "Hosted (AWS Bedrock)" : "Bring your own key"}
+            </button>
+          ))}
+        </div>
       </div>
       {mode === "hosted" ? (
         <fieldset className={styles.models} disabled={busy} id="panel-hosted" aria-label="Hosted agent model">
-          <legend className={styles.modelsLegend}>Agent model</legend>
-          {Object.values(CURATED_MODELS).map((m) => (
-            <label key={m.key} className={styles.modelOption}>
-              <input
-                type="radio"
-                name="agentModel"
-                value={m.key}
-                checked={modelKey === m.key}
-                onChange={() => setModelKey(m.key)}
-              />
-              <span className={styles.modelName}>{m.label}</span>
-              <span className={styles.modelRate}>{formatRates(m)}</span>
-            </label>
-          ))}
-          <p className={styles.modelsNote}>
-            Curated AWS Bedrock models for the live demo. Commercial release adds full model catalog, workspace quotas,
-            and team plans.
-          </p>
-          {quota && (
-            <p className={styles.quotaLine} role="status">
-              {quota.isSignedIn
-                ? `${quota.remaining} of ${quota.limit} hosted runs left today · Unlimited with BYOK`
-                : `${quota.remaining} of ${quota.limit} free hosted runs left today · Sign in for 10/day · Unlimited with BYOK`}
-            </p>
-          )}
+          <legend className={styles.srOnly}>Agent model</legend>
+          <div className={styles.modelGrid}>
+            {Object.values(CURATED_MODELS).map((m) => (
+              <label key={m.key} className={styles.modelOption}>
+                <input
+                  className={styles.srOnly}
+                  type="radio"
+                  name="agentModel"
+                  value={m.key}
+                  checked={modelKey === m.key}
+                  onChange={() => setModelKey(m.key)}
+                />
+                <span className={styles.modelName}>{m.label}</span>
+                <span className={styles.modelRate}>{formatRatesCompact(m)}</span>
+              </label>
+            ))}
+          </div>
+          <p className={styles.modelsNote}>Curated AWS Bedrock models. Prices are USD per 1M input / output tokens.</p>
         </fieldset>
       ) : (
         <fieldset className={styles.models} disabled={busy} aria-label="Bring your own key">
-          <legend className={styles.modelsLegend}>Your provider and model</legend>
-          <div className={styles.byokRow}>
+          <legend className={styles.srOnly}>Your provider and model</legend>
+          <div className={styles.byokGrid}>
             <label className={styles.byokField}>
               <span className={styles.byokLabel}>Provider</span>
               <select
@@ -529,137 +546,214 @@ export default function Home() {
                 <option value={CUSTOM_MODEL}>Custom model ID…</option>
               </select>
             </label>
-          </div>
-          {preset === CUSTOM_MODEL && (
-            <input
-              className={`${styles.input} ${styles.byokInput}`}
-              type="text"
-              autoCapitalize="none"
-              autoCorrect="off"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Custom model ID"
-              placeholder="Model ID, for example gpt-4o-mini"
-              value={customModel}
-              onChange={(e) => setCustomModel(e.target.value)}
-            />
-          )}
-          <div className={styles.byokKeyRow}>
-            <input
-              className={`${styles.input} ${styles.byokInput}`}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label={`${BYOK_PROVIDER_LABELS[provider]} API key`}
-              placeholder={`${BYOK_PROVIDER_LABELS[provider]} API key`}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-            <button type="button" className={styles.linkButton} onClick={() => setApiKey("")} disabled={!apiKey}>
-              Clear
-            </button>
+            {preset === CUSTOM_MODEL && (
+              <label className={`${styles.byokField} ${styles.byokWide}`}>
+                <span className={styles.byokLabel}>Custom model ID</span>
+                <input
+                  className={`${styles.input} ${styles.mono}`}
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Model ID, for example gpt-4o-mini"
+                  value={customModel}
+                  onChange={(e) => setCustomModel(e.target.value)}
+                />
+              </label>
+            )}
+            <label className={`${styles.byokField} ${styles.byokWide}`}>
+              <span className={styles.byokLabel}>{BYOK_PROVIDER_LABELS[provider]} API key</span>
+              <span className={styles.byokKeyRow}>
+                <input
+                  className={`${styles.input} ${styles.mono}`}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={`${BYOK_PROVIDER_LABELS[provider]} API key`}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+                <button type="button" className={styles.linkButton} onClick={() => setApiKey("")} disabled={!apiKey}>
+                  Clear
+                </button>
+              </span>
+            </label>
           </div>
           <p className={styles.modelsNote}>
             Key stays in browser memory only. Used only for this run and never saved or logged.
           </p>
         </fieldset>
       )}
-    </>
+    </div>
   );
+
+  const quotaText = quota
+    ? mode === "byok"
+      ? "Unlimited with your own key"
+      : quota.isSignedIn
+        ? `${quota.remaining} of ${quota.limit} hosted runs left today`
+        : `${quota.remaining} of ${quota.limit} free hosted runs left today`
+    : null;
+  const quotaLow = !!quota && mode === "hosted" && quota.remaining === 0;
+
+  const auditRows: AuditRow[] = hidden.map((q, i) => ({
+    id: q.id,
+    type: q.type,
+    question: q.question,
+    overlaps: overlapFor(q.id).map((r) => ({ fact: r.fact, lessonLine: r.lessonLine })),
+    before: data.before[q.id],
+    after: data.after[q.id],
+    beforePending: running && phase === "before" && activeIndex("before") === i ? "active" : "wait",
+    afterPending: running && phase === "after" && activeIndex("after") === i ? "active" : "wait",
+  }));
+  const exportReport = done ? exportReportFromRun(data) : null;
+  const mc = describeModelCost(data.agentModel, data.byok, data.runCost);
 
   return (
     <main className={styles.page}>
-      <AuthBar />
-      <h1 className={styles.title}>First Contact</h1>
-      <p className={styles.subtitle}>
-        Paste a docs URL. An agent answers six hidden test questions cold, reads a lesson written from the
-        other six, then answers the same six again. The score change shows what the lesson is worth.
-      </p>
-      {(session.status === "out" || session.status === "unavailable") && (
-        <p className={styles.signInNote}>
-          No sign-in needed to run single-URL tests or use your own API key. Sign in to save reports and track history.
+      <section className={styles.hero} aria-label="Overview">
+        <h1 className={styles.heroTitle}>Measure how well AI agents read your docs.</h1>
+        <p className={styles.heroSub}>
+          Paste a docs URL. An agent answers hidden questions cold, reads a lesson written from the rest, then answers
+          again, and the score change shows what the lesson is worth.
         </p>
-      )}
+        <ol className={styles.method} aria-label="Method">
+          <li className={styles.methodItem}>
+            <span className={styles.methodNum}>01</span>
+            <span className={styles.methodTitle}>Cold test</span>
+            <span className={styles.methodText}>An agent answers six hidden questions using only your docs.</span>
+          </li>
+          <li className={styles.methodItem}>
+            <span className={styles.methodNum}>02</span>
+            <span className={styles.methodTitle}>Generate SKILL.md</span>
+            <span className={styles.methodText}>A compact lesson is written from six other questions.</span>
+          </li>
+          <li className={styles.methodItem}>
+            <span className={styles.methodNum}>03</span>
+            <span className={styles.methodTitle}>Verify score lift</span>
+            <span className={styles.methodText}>The same six are answered again, with the lesson.</span>
+          </li>
+        </ol>
+      </section>
 
-      <div className={styles.inputSwitch} role="group" aria-label="Test type">
-        {(["single", "suite"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            className={`${styles.modeTab} ${inputMode === m ? styles.modeTabActive : ""}`}
-            aria-pressed={inputMode === m}
-            disabled={busy}
-            onClick={() => setInputMode(m)}
-          >
-            {m === "single" ? "Single URL" : "Docs Suite (2–5 URLs)"}
-          </button>
-        ))}
-      </div>
-      {inputMode === "single" && (
-      <form
-        className={styles.form}
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleRun();
-        }}
-      >
-        <input
-          className={styles.input}
-          type="text"
-          inputMode="url"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Documentation URL"
-          aria-invalid={inputError ? true : undefined}
-          placeholder="https://docs.example.com/guide"
-          value={input}
-          disabled={running}
-          onChange={(e) => {
-            setInput(e.target.value);
-            setInputError("");
-          }}
-        />
-        <button className={styles.button} type="submit" disabled={running || !input.trim()}>
-          {running ? "Running…" : done || error ? "Run again" : "Run"}
-        </button>
-      </form>
-      )}
-      {inputMode === "suite" ? (
-        <SuiteRunner
-          agentModel={modelKey}
-          resolveByok={resolveSuiteByok}
-          apiKey={apiKey}
-          onRunningChange={setSuiteRunning}
-          onRunFinished={() => void refreshQuota()}
-        >
-          {picker}
-        </SuiteRunner>
-      ) : (
-        picker
-      )}
-      {inputError && (
-        <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
-          {inputError}
-        </p>
-      )}
+      <section className={styles.console} aria-label="Benchmark console">
+        <div className={styles.consoleHead}>
+          <div className={styles.segmented} role="group" aria-label="Test type">
+            {(["single", "suite"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`${styles.segment} ${inputMode === m ? styles.segmentActive : ""}`}
+                aria-pressed={inputMode === m}
+                disabled={busy}
+                onClick={() => setInputMode(m)}
+              >
+                {m === "single" ? "Single URL" : "Docs Suite (2–5 URLs)"}
+              </button>
+            ))}
+          </div>
+          {quotaText && (
+            <span
+              className={`${styles.quotaPill} ${quotaLow ? styles.quotaLow : ""}`}
+              role="status"
+              title={quota && !quota.isSignedIn ? "Sign in for 10 hosted runs a day. Bring your own key for unlimited runs." : undefined}
+            >
+              <span className={styles.quotaDot} aria-hidden />
+              {quotaText}
+            </span>
+          )}
+        </div>
+        <div className={styles.consoleBody}>
+          {inputMode === "single" ? (
+            <>
+              <form
+                className={styles.inputRow}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleRun();
+                }}
+              >
+                <input
+                  className={styles.input}
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label="Documentation URL"
+                  aria-invalid={inputError ? true : undefined}
+                  placeholder="https://docs.example.com/guide"
+                  value={input}
+                  disabled={running}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    setInputError("");
+                  }}
+                />
+                <button className={styles.button} type="submit" disabled={running || !input.trim()}>
+                  {running ? "Running…" : done || error ? "Run again" : "Run benchmark"}
+                </button>
+              </form>
+              {picker}
+            </>
+          ) : (
+            <SuiteRunner
+              agentModel={modelKey}
+              resolveByok={resolveSuiteByok}
+              apiKey={apiKey}
+              onRunningChange={setSuiteRunning}
+              onRunFinished={() => void refreshQuota()}
+            >
+              {picker}
+            </SuiteRunner>
+          )}
+          {inputError && (
+            <p className={styles.formErrorLine} role="alert">
+              {inputError}
+            </p>
+          )}
+          {(session.status === "out" || session.status === "unavailable") && (
+            <p className={styles.signInNote}>
+              No sign-in needed for single-URL tests or your own API key. Sign in to save reports and track history.
+            </p>
+          )}
+        </div>
+      </section>
 
-      {inputMode === "single" && !started && !running && (
-        <section className={styles.samples} aria-label="Sample reports">
-          <h2 className={styles.samplesTitle}>Or explore an instant sample report</h2>
+      {!started && !busy && (
+        <section id="samples" className={styles.samples} aria-label="Sample reports">
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle}>Verified benchmark reports</h2>
+            <span className={styles.sectionNote}>Real Claude Haiku 4.5 runs · No sign-in required</span>
+          </div>
           <div className={styles.sampleGrid}>
             {SAMPLE_REPORTS.map((s) => (
               <Link key={s.slug} href={`/samples/${s.slug}`} className={styles.sampleCard}>
                 <span className={styles.sampleCardTitle}>{s.title}</span>
                 <span className={styles.sampleCardDomain}>{s.domain}</span>
-                <span className={styles.sampleScore} aria-label={`Clean score ${s.score.before} of ${s.score.total} before, ${s.score.after} of ${s.score.total} after`}>
-                  {s.score.before}/{s.score.total} → {s.score.after}/{s.score.total}
+                <span
+                  className={styles.sampleScoreRow}
+                  aria-label={`Clean score ${s.score.before} of ${s.score.total} before, ${s.score.after} of ${s.score.total} after`}
+                >
+                  <span className={styles.sampleScore}>
+                    <span className={styles.sampleBefore}>
+                      {s.score.before}/{s.score.total}
+                    </span>
+                    <span className={styles.kpiArrow}>→</span>
+                    <span className={styles.sampleAfter}>
+                      {s.score.after}/{s.score.total}
+                    </span>
+                  </span>
+                  <DeltaBadge before={s.score.before} after={s.score.after} />
                 </span>
+                <span className={styles.sampleFoot}>Inspect report →</span>
               </Link>
             ))}
           </div>
         </section>
       )}
+
       {error && (
         <div className={styles.error} role="alert">
           <div className={styles.errorTitle}>{ERROR_TITLES[error.kind]}</div>
@@ -712,147 +806,77 @@ export default function Home() {
       )}
 
       {started && (
-        <section className={styles.card} aria-label="Progress">
-          <div className={styles.cardTitle}>Progress</div>
-          <ol className={styles.steps}>
-            <Step state={stepState("tests")} label="Writing 12 test questions" />
-            <Step
-              state={stepState("before")}
-              label="Answering the hidden questions, no lesson"
-              count={hidden.length ? `${count("before")}/${hidden.length}` : undefined}
-            />
-            <Step state={stepState("lesson")} label="Writing the lesson" count={coldSkipped ? "skipped" : undefined} />
-            <Step
-              state={stepState("after")}
-              label="Answering the hidden questions, with the lesson"
-              count={coldSkipped ? "skipped" : hidden.length ? `${count("after")}/${hidden.length}` : undefined}
-            />
-          </ol>
-          <div
-            className={styles.bar}
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
-          >
-            <div className={styles.barFill} style={{ width: `${Math.max(done || coldSkipped ? 1 : progress, 0.03) * 100}%` }} />
+        <section className={styles.section} aria-label="Progress">
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle}>Progress</h2>
+          </div>
+          <div className={`${styles.panel} ${styles.panelPad}`}>
+            <ol className={styles.steps}>
+              <Step state={stepState("tests")} label="Writing 12 test questions" />
+              <Step
+                state={stepState("before")}
+                label="Answering the hidden questions, no lesson"
+                count={hidden.length ? `${count("before")}/${hidden.length}` : undefined}
+              />
+              <Step state={stepState("lesson")} label="Writing the lesson" count={coldSkipped ? "skipped" : undefined} />
+              <Step
+                state={stepState("after")}
+                label="Answering the hidden questions, with the lesson"
+                count={coldSkipped ? "skipped" : hidden.length ? `${count("after")}/${hidden.length}` : undefined}
+              />
+            </ol>
+            <div
+              className={styles.bar}
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress * 100)}
+            >
+              <div className={styles.barFill} style={{ width: `${Math.max(done || coldSkipped ? 1 : progress, 0.03) * 100}%` }} />
+            </div>
           </div>
         </section>
       )}
 
       {done && hidden.length > 0 && (
-        <section className={`${styles.card} ${styles.score}`} aria-label="Score">
-          <div className={styles.scoreLabel}>Clean score (hidden questions with no overlap)</div>
-          {clean.length > 0 ? (
-            <>
-              <div className={styles.scoreRow}>
-                <span className={`${styles.scoreNum} ${styles.scoreBefore}`}>
-                  {cleanPasses("before")}/{clean.length}
-                </span>
-                <span className={styles.scoreArrow} aria-label="to">
-                  →
-                </span>
-                <span className={`${styles.scoreNum} ${styles.scoreAfter}`}>
-                  {cleanPasses("after")}/{clean.length}
-                </span>
-              </div>
-              <div className={styles.scoreNote}>before the lesson → after the lesson</div>
-            </>
-          ) : (
-            <div className={styles.scoreNote}>Every hidden question overlaps with the lesson, so there is no clean score.</div>
-          )}
-          <div className={styles.fullScore}>
-            All {hidden.length} hidden questions: {passes("before")}/{hidden.length} → {passes("after")}/{hidden.length}
-            {overlapCount > 0 ? ` (${overlapCount} overlap)` : ""}
-          </div>
-        </section>
+        <KpiGrid
+          clean={{ before: cleanPasses("before"), after: cleanPasses("after"), total: clean.length }}
+          all={{ before: passes("before"), after: passes("after"), total: hidden.length }}
+          overlapCount={overlapCount}
+          {...mc}
+        />
       )}
-      {(done || (coldSkipped && !running)) && hidden.length > 0 && <RunCostCard agentModel={data.agentModel} byok={data.byok} runCost={data.runCost} />}
+      {coldSkipped && !running && !error && hidden.length > 0 && data.runCost && (
+        <p className={styles.coldCost}>
+          Run cost {mc.cost}
+          {mc.costSub ? ` · ${mc.costSub}` : ""}
+        </p>
+      )}
       {done && hidden.length > 0 && <SaveRun data={data} />}
-      {hidden.length > 0 && (
-        <section className={styles.card} aria-label="Questions">
-          <div className={styles.cardTitle}>Hidden questions</div>
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Question</th>
-                  <th className={styles.colResult}>Before</th>
-                  {!coldSkipped && <th className={styles.colResult}>After</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {hidden.map((q, i) => (
-                  <tr key={q.id}>
-                    <td>
-                      <span className={styles.qType}>
-                        {q.type}
-                        {overlaps(q.id) && <span className={styles.overlapTag}>Overlap</span>}
-                      </span>
-                      {q.question}
-                      {overlapFor(q.id).map((r) => (
-                        <span key={r.fact} className={styles.matchNote}>
-                          Fact: {r.fact}
-                          <br />
-                          Lesson line: {r.lessonLine ?? "(no single line matches)"}
-                        </span>
-                      ))}
-                    </td>
-                    <td className={styles.colResult} title={data.before[q.id]?.reason}>
-                      <Pill
-                        result={data.before[q.id]}
-                        pending={running && phase === "before" && activeIndex("before") === i ? "active" : "wait"}
-                      />
-                    </td>
-                    {!coldSkipped && (
-                      <td className={styles.colResult} title={data.after[q.id]?.reason}>
-                      <Pill
-                        result={data.after[q.id]}
-                        pending={running && phase === "after" && activeIndex("after") === i ? "active" : "wait"}
-                      />
-                    </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      {hidden.length > 0 && <QuestionAudit rows={auditRows} showAfter={!coldSkipped} />}
 
       {data.lesson !== undefined && (
-        <section className={styles.card} aria-label="Lesson">
-          <div className={styles.cardHead}>
-            <div className={styles.cardTitle}>Lesson ({data.lesson.length} characters)</div>
-            <CopyButton text={data.lesson} />
-          </div>
-          {done && exportReportFromRun(data) && <ExportBar report={exportReportFromRun(data)!} />}
-          <pre className={styles.lesson}>{data.lesson}</pre>
-        </section>
+        <LessonStudio
+          text={data.lesson}
+          actions={exportReport ? <ExportBar report={exportReport} /> : <CopyButton text={data.lesson} />}
+        />
       )}
 
       {data.leak && (
-        <section className={styles.card} aria-label="Overlap check">
-          <div className={styles.cardHead}>
-            <div className={styles.cardTitle}>Overlap check</div>
-            <span
-              className={styles.leakBadge}
-              style={{
-                color: overlapCount ? "var(--warn)" : "var(--pass)",
-                background: overlapCount ? "var(--warn-bg)" : "var(--pass-bg)",
-              }}
-            >
-              {overlapCount === 0
-                ? "No overlap"
-                : `${overlapCount} ${overlapCount === 1 ? "question overlaps" : "questions overlap"} with the lesson`}
-            </span>
+        <section className={styles.section} aria-label="Overlap check">
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle}>Overlap check</h2>
           </div>
-          <p className={styles.leakText}>
-            The lesson writer never saw the hidden questions, so overlap is the docs and the lesson covering the
-            same facts, not a leak.
-            {review.length > 0 &&
-              ` ${review.length} other ${review.length === 1 ? "fact shares" : "facts share"} many words with the lesson (not counted as overlap).`}
-          </p>
+          <div className={`${styles.panel} ${styles.panelPad}`}>
+            <p className={styles.leakText}>
+              The lesson writer never saw the hidden questions, so overlap is the docs and the lesson covering the
+              same facts, not a leak.
+              {overlapCount > 0 &&
+                ` ${overlapCount} ${overlapCount === 1 ? "question overlaps" : "questions overlap"} with the lesson.`}
+              {review.length > 0 &&
+                ` ${review.length} other ${review.length === 1 ? "fact shares" : "facts share"} many words with the lesson (not counted as overlap).`}
+            </p>
+          </div>
         </section>
       )}
     </main>

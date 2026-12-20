@@ -52,18 +52,29 @@ export default function ExportBar({ report }: { report: ExportReport }) {
 
   return (
     <div className={styles.exportBar} role="group" aria-label="Export">
-      <span className={styles.exportLabel}>Export</span>
-      <button type="button" className={styles.copy} onClick={() => download(report, "skill", buildSkillMd(report))}>
-        Download SKILL.md
-      </button>
-      <button type="button" className={styles.copy} onClick={() => download(report, "llms", buildLlmsTxt(report))}>
-        Download llms.txt
-      </button>
-      <button type="button" className={styles.copy} onClick={() => download(report, "report", buildReportJson(report))}>
-        Download JSON
-      </button>
       <button type="button" className={styles.copy} onClick={copySkill} aria-live="polite">
         {copied ? "Copied" : "Copy SKILL.md"}
+      </button>
+      <button
+        type="button"
+        className={styles.copy}
+        aria-label="Download SKILL.md"
+        onClick={() => download(report, "skill", buildSkillMd(report))}>
+        SKILL.md
+      </button>
+      <button
+        type="button"
+        className={styles.copy}
+        aria-label="Download llms.txt"
+        onClick={() => download(report, "llms", buildLlmsTxt(report))}>
+        llms.txt
+      </button>
+      <button
+        type="button"
+        className={styles.copy}
+        aria-label="Download JSON"
+        onClick={() => download(report, "report", buildReportJson(report))}>
+        JSON
       </button>
     </div>
   );

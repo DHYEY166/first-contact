@@ -1,34 +1,17 @@
-/* Account UI: auth bar, auth form, save box, runs list. Colour variables come from .page in page.module.css. */
-.authBar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: 2rem;
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-.authBar a {
-  text-decoration: underline;
-}
-.authBar span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
+/* Account UI: auth form, save box, runs list. Colour tokens live in globals.css. */
 .authForm {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.9rem;
   max-width: 24rem;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.85rem;
-  color: var(--muted);
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-2);
 }
 .formActions {
   display: flex;
@@ -36,22 +19,27 @@
   gap: 0.5rem;
 }
 .formError {
+  margin-top: 0.75rem;
   font-size: 0.85rem;
   color: var(--fail);
 }
+.signInPanel {
+  max-width: 32rem;
+}
+.signInPanel > p {
+  margin-top: 0;
+  margin-bottom: 1rem;
+}
 .saveBox {
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
   font-size: 0.9rem;
 }
 .saveNote {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: 0.85rem;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 .saveLink {
   display: flex;
@@ -62,63 +50,10 @@
 }
 .saveLink a {
   text-decoration: underline;
-  color: var(--accent);
-}
-.runsList {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-.runItem a {
-  display: block;
-  padding: 0.8rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-}
-.runItem a:hover,
-.runItem a:focus-visible {
-  border-color: var(--accent);
-}
-.runItem a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.runUrl {
-  display: block;
-  font-weight: 600;
-  word-break: break-all;
-}
-.runMeta {
-  display: block;
-  margin-top: 0.25rem;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-.backLink {
-  display: inline-block;
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-  text-decoration: underline;
-}
-.reportMeta {
-  margin: 0.4rem 0 1.25rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-  word-break: break-all;
-}
-.answer {
-  margin-top: 0.35rem;
-  font-size: 0.8rem;
-  color: var(--muted);
-  white-space: pre-wrap;
+  text-underline-offset: 3px;
 }
 .checklist {
   list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
@@ -126,9 +61,121 @@
   color: var(--muted);
 }
 .checklist .rulePass {
-  color: var(--pass, #1a7f37);
+  color: var(--pass);
 }
 .formNotice {
   font-size: 0.85rem;
   line-height: 1.4;
+}
+
+/* ── Runs list ── */
+.runsList {
+  list-style: none;
+  overflow: hidden;
+}
+.runItem {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1rem;
+  transition: background-color 0.15s ease;
+}
+.runItem + .runItem {
+  border-top: 1px solid var(--border);
+}
+.runItem:hover {
+  background: var(--recessed);
+}
+.runLink {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 0.9rem 0;
+}
+.runLink:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.runUrl {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.runMeta {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.badge,
+.scoreBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: none;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--recessed);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.scoreBadge {
+  color: var(--text);
+}
+.confirm {
+  display: inline-flex;
+  gap: 0.35rem;
+  flex: none;
+}
+.ghost,
+.danger {
+  flex: none;
+  padding: 0.28rem 0.65rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+.ghost:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--card);
+}
+.danger {
+  color: var(--fail);
+  border-color: var(--fail);
+}
+.danger:hover:not(:disabled) {
+  background: var(--fail-bg);
+}
+.ghost:disabled,
+.danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ghost:focus-visible,
+.danger:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .runItem {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 0 1rem 0.75rem;
+  }
+  .runLink {
+    flex-basis: 100%;
+    padding-bottom: 0.5rem;
+  }
 }

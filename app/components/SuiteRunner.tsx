@@ -200,33 +200,35 @@ export default function SuiteRunner({
           disabled={running}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <textarea
-          className={`${styles.input} ${styles.suiteUrls}`}
-          aria-label={`Docs URLs, ${MIN_SUITE_URLS} to ${MAX_SUITE_URLS}, one per line`}
-          aria-invalid={formError ? true : undefined}
-          rows={5}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={"https://docs.example.com/getting-started\nhttps://docs.example.com/api\n(2 to 5 URLs, one per line)"}
-          value={text}
-          disabled={running}
-          onChange={(e) => {
-            setText(e.target.value);
-            setFormError("");
-          }}
-        />
-        {children}
-        <div className={styles.suiteActions}>
-          <button className={styles.button} type="submit" disabled={running || !text.trim()}>
-            {running ? "Running…" : "Run suite"}
-          </button>
-          {running && (
-            <button type="button" className={styles.linkButton} onClick={cancel}>
-              Cancel
+        <div className={styles.suiteInputRow}>
+          <textarea
+            className={`${styles.input} ${styles.suiteUrls}`}
+            aria-label={`Docs URLs, ${MIN_SUITE_URLS} to ${MAX_SUITE_URLS}, one per line`}
+            aria-invalid={formError ? true : undefined}
+            rows={5}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={"https://docs.example.com/getting-started\nhttps://docs.example.com/api\n(2 to 5 URLs, one per line)"}
+            value={text}
+            disabled={running}
+            onChange={(e) => {
+              setText(e.target.value);
+              setFormError("");
+            }}
+          />
+          <div className={styles.suiteActions}>
+            <button className={styles.button} type="submit" disabled={running || !text.trim()}>
+              {running ? "Running…" : "Run suite"}
             </button>
-          )}
+            {running && (
+              <button type="button" className={styles.linkButton} onClick={cancel}>
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
+        {children}
       </form>
       {formError && (
         <p className={styles.hint} role="alert" style={{ color: "var(--fail)" }}>
