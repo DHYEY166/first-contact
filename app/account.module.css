@@ -1,6 +1,7 @@
 /* Account UI: auth bar, auth form, save box, runs list. Colour variables come from .page in page.module.css. */
 .authBar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 0.75rem;
@@ -11,6 +12,10 @@
 }
 .authBar a {
   text-decoration: underline;
+}
+.authBar span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .authForm {
   display: flex;
@@ -75,7 +80,10 @@
 .runItem a:hover,
 .runItem a:focus-visible {
   border-color: var(--accent);
-  outline: none;
+}
+.runItem a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .runUrl {
   display: block;

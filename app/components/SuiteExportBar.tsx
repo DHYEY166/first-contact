@@ -61,10 +61,10 @@ export default function SuiteExportBar({ suite }: { suite: SuiteExportData }) {
     <div className={styles.exportBar} role="group" aria-label="Export">
       <span className={styles.exportLabel}>Export</span>
       <button type="button" className={styles.copy} onClick={() => download(suite, "skill", skill())}>
-        Download combined SKILL.md
+        Download SKILL.md
       </button>
       <button type="button" className={styles.copy} onClick={() => download(suite, "llms", buildCombinedLlmsTxt(suite))}>
-        Download combined llms.txt
+        Download llms.txt
       </button>
       <button
         type="button"

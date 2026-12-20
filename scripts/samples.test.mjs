@@ -49,7 +49,7 @@ for (const slug of SLUGS) {
     const u = new URL(run.docs_url);
     assert.match(u.protocol, /^https?:$/);
     assert.equal(sample.docsUrl, run.docs_url);
-    assert.equal(u.hostname, sample.domain);
+    assert.equal(u.hostname.replace(/^www\./, ""), sample.domain);
     const hidden = run.questions.filter((q) => q.half === "hidden");
     assert.equal(hidden.length, 6);
     assert.equal(run.questions.filter((q) => q.half === "lesson").length, 6);

@@ -694,7 +694,7 @@ export default function Home() {
       {coldSkipped && !running && !error && (
         <div className={styles.skipBanner} role="status">
           <div>
-            6/6 cold — your docs already work out of the box for {skippedModel}. Skipped lesson generation to save
+            6/6 cold. Your docs already work out of the box for {skippedModel}. Skipped lesson generation to save
             tokens.
           </div>
           <div className={styles.skipActions}>

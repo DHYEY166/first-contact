@@ -9,6 +9,7 @@ import { MAX_SUITE_URLS, MIN_SUITE_URLS, parseSuiteUrls } from "@/lib/suite.mjs"
 import type { SuiteStoredItem } from "@/lib/saved-suite";
 import { CancelledError, runDocsUrl, saveSuite, STEP_LABELS, type SuiteStep } from "@/lib/suite-run";
 import AuthForm from "./AuthForm";
+import { trendClass } from "@/lib/trend";
 import styles from "../page.module.css";
 import account from "../account.module.css";
 
@@ -18,6 +19,7 @@ interface Row {
   state: RowState;
   step?: SuiteStep;
   score?: string;
+  trend?: "trendUp" | "trendDown" | "trendFlat";
   runId?: string;
   error?: string;
 }
@@ -118,6 +120,7 @@ export default function SuiteRunner({
         patchRow(i, {
           state: "done",
           runId: r.runId,
+          trend: trendClass(r.cleanBefore, r.cleanAfter),
           score: r.cleanTotal > 0 ? `${r.cleanBefore}/${r.cleanTotal} → ${r.cleanAfter}/${r.cleanTotal}` : "no clean score",
         });
         items.push({ url: urls[i], runId: r.runId, status: "ok", error: null });
@@ -244,11 +247,19 @@ export default function SuiteRunner({
                 <span className={styles.suiteRowUrl}>{r.url}</span>
                 <span
                   className={styles.suiteRowState}
-                  style={r.state === "failed" ? { color: "var(--fail)" } : r.state === "done" ? { color: "var(--pass)" } : undefined}
+                  style={r.state === "failed" ? { color: "var(--fail)" } : undefined}
                 >
                   {r.state === "queued" && "Queued"}
                   {r.state === "running" && (r.step ? STEP_LABELS[r.step] : "Starting") + "…"}
-                  {r.state === "done" && `Done · clean ${r.score}`}
+                  {r.state === "done" &&
+                    (r.trend && r.score?.includes("→") ? (
+                      <>
+                        Done · clean {r.score.split(" → ")[0]} →{" "}
+                        <span className={styles[r.trend]}>{r.score.split(" → ")[1]}</span>
+                      </>
+                    ) : (
+                      `Done · clean ${r.score}`
+                    ))}
                   {r.state === "failed" && `Failed: ${r.error}`}
                   {r.state === "cancelled" && "Not run"}
                 </span>

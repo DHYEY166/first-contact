@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "First Contact",
-  description: "Test how well an AI agent can use your docs, and what a short lesson changes.",
+  title: "First Contact - AI Agent Docs Benchmark",
+  description: "Test how well AI agents read your docs, generate a compact SKILL.md lesson, and measure the score gain.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -8,6 +8,7 @@ import { BYOK_PROVIDER_LABELS, isByokProvider } from "@/lib/byok.mjs";
 import { readReportMeta, RUN_ID_RE, type SavedRun } from "@/lib/saved-run";
 import type { SavedSuite } from "@/lib/saved-suite";
 import { computeSuiteSummary, type SuiteItem } from "@/lib/suite.mjs";
+import { trendClass } from "@/lib/trend";
 import SuiteExportBar from "../../components/SuiteExportBar";
 import styles from "../../page.module.css";
 import account from "../../account.module.css";
@@ -122,7 +123,7 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
               <span className={styles.scoreArrow} aria-label="to">
                 →
               </span>
-              <span className={`${styles.scoreNum} ${styles.scoreAfter}`}>
+              <span className={`${styles.scoreNum} ${styles[trendClass(s.cleanBefore, s.cleanAfter)]}`}>
                 {s.cleanAfter}/{s.cleanTotal}
               </span>
             </div>
@@ -147,10 +148,10 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
             <thead>
               <tr>
                 <th>URL</th>
-                <th className={styles.colResult}>Clean score</th>
-                <th className={styles.colResult}>Overlap</th>
-                <th className={styles.colResult}>Cost</th>
-                <th>Report</th>
+                <th className={`${styles.colResult} ${styles.nowrap}`}>Clean score</th>
+                <th className={`${styles.colResult} ${styles.nowrap}`}>Overlap</th>
+                <th className={`${styles.colResult} ${styles.nowrap}`}>Cost</th>
+                <th className={styles.nowrap}>Report</th>
               </tr>
             </thead>
             <tbody>
@@ -159,14 +160,23 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
                   <td className={styles.suiteLink}>{i.url}</td>
                   {i.status === "ok" ? (
                     <>
-                      <td className={styles.colResult}>
-                        {(i.cleanTotal ?? 0) > 0
-                          ? `${i.cleanBefore}/${i.cleanTotal} → ${i.cleanAfter}/${i.cleanTotal}`
-                          : "n/a"}
+                      <td className={`${styles.colResult} ${styles.nowrap}`}>
+                        {(i.cleanTotal ?? 0) > 0 ? (
+                          <>
+                            {i.cleanBefore}/{i.cleanTotal} →{" "}
+                            <span className={styles[trendClass(i.cleanBefore, i.cleanAfter)]}>
+                              {i.cleanAfter}/{i.cleanTotal}
+                            </span>
+                          </>
+                        ) : (
+                          "n/a"
+                        )}
                       </td>
-                      <td className={styles.colResult}>{i.overlapCount}</td>
-                      <td className={styles.colResult}>{typeof i.costUsd === "number" ? formatCostUsd(i.costUsd) : "–"}</td>
-                      <td>
+                      <td className={`${styles.colResult} ${styles.nowrap}`}>{i.overlapCount}</td>
+                      <td className={`${styles.colResult} ${styles.nowrap}`}>
+                        {typeof i.costUsd === "number" ? formatCostUsd(i.costUsd) : "–"}
+                      </td>
+                      <td className={styles.nowrap}>
                         <Link href={`/r/${i.runId}`}>View full report</Link>
                       </td>
                     </>
@@ -189,9 +199,6 @@ export default async function SuitePage(props: PageProps<"/s/[id]">) {
         </section>
       )}
 
-      <p className={styles.hint}>
-        <Link href="/">Run another test</Link>
-      </p>
     </main>
   );
 }

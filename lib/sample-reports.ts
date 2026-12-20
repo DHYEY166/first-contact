@@ -455,7 +455,7 @@ const AMPLIFY_GEN3_RUN: SavedRun = {
 
 const BETTER_AUTH_RUN: SavedRun = {
   "id": "better-auth",
-  "docs_url": "https://better-auth.com/",
+  "docs_url": "https://www.better-auth.com/docs/installation",
   "questions": [
     {
       "id": "q0",
@@ -815,7 +815,7 @@ const BETTER_AUTH_RUN: SavedRun = {
 
 const SUPABASE_CLI_RUN: SavedRun = {
   "id": "supabase-cli",
-  "docs_url": "https://supabase.com/",
+  "docs_url": "https://supabase.com/docs/guides/local-development/cli/getting-started",
   "questions": [
     {
       "id": "q0",
@@ -1186,7 +1186,7 @@ export const SAMPLE_REPORTS: readonly SampleReport[] = [
     slug: "better-auth",
     title: "Better Auth",
     domain: "better-auth.com",
-    docsUrl: "https://better-auth.com/",
+    docsUrl: "https://www.better-auth.com/docs/installation",
     agentModel: "Claude Haiku 4.5",
     score: { before: 2, after: 5, total: 6 },
     source: "/tmp/fc/hard-betterauth.json (no-lesson #1 -> with-lesson #1)",
@@ -1196,7 +1196,7 @@ export const SAMPLE_REPORTS: readonly SampleReport[] = [
     slug: "supabase-cli",
     title: "Supabase CLI",
     domain: "supabase.com",
-    docsUrl: "https://supabase.com/",
+    docsUrl: "https://supabase.com/docs/guides/local-development/cli/getting-started",
     agentModel: "Claude Haiku 4.5",
     score: { before: 2, after: 4, total: 5 },
     source: "/tmp/fc/hard-supabase.json (no-lesson #2 -> with-lesson #2)",
