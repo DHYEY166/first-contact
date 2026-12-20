@@ -1,177 +1,102 @@
 # First Contact
 
-First Contact: see what happens when AI agents meet your product.
+First Contact benchmarks how well AI agents read developer documentation. It generates a compact `SKILL.md` lesson from one half of a 12-question test, retests the agent on the hidden half, checks the lesson for fact overlap with the hidden questions, and exports ready-to-use `SKILL.md`, `llms.txt`, and JSON artifacts.
 
-- Live demo: TODO: add live demo link
-- Video: TODO: add video link
+Live demo: https://first-contact.amplify.app (AWS Amplify Gen 3, Basic free tier)
 
-## The problem
+## Access
 
-More people now ask an AI agent how to use a product before they open its docs. Teams cannot see how those agents experience their documentation. They do not know which questions an agent answers correctly from the docs, which it gets wrong, or whether a short lesson would help.
+No sign-in required:
 
-## What it does
+- Instant sample reports: `/samples/amplify-gen3`, `/samples/better-auth`, `/samples/supabase-cli`
+- Single-URL hosted tests: 5 per day
+- Bring Your Own Key (BYOK) runs: unlimited, Anthropic or OpenAI. The key is kept only in browser React state and is never stored or logged.
 
-You give First Contact the URL of a documentation site. It then runs this test:
+Sign in with email verification to unlock:
 
-1. It writes 12 questions about the docs. Each question has a few key facts that a correct answer must contain.
-2. It splits the questions into two halves: 6 lesson questions and 6 hidden questions.
-3. An agent answers the hidden questions. It starts from the docs home page and follows links on the same domain. It can fetch up to 4 pages per question.
-4. A short lesson is written from the lesson half only. The lesson writer never sees the hidden half.
-5. The agent answers the hidden questions again, this time with the lesson.
-6. Each answer is graded against its key facts.
-7. The report shows the score before and after the lesson.
+- Saving and sharing reports at `/r/[id]`
+- Run history at `/runs`
+- 10 hosted runs per day
+- Multi-URL Docs Suites (2 to 5 URLs) with an aggregate `/s/[id]` report and combined `SKILL.md`, `llms.txt`, and JSON export
 
-The report shows two scores:
+## How the Evaluation Works
 
-- **Full score:** all hidden questions.
-- **Clean score:** only the hidden questions that do not overlap with the lesson. An overlap check compares the lesson with the hidden key facts. A hidden question that the lesson happens to cover is left out of the clean score, so the lesson cannot get credit for answers it effectively contained.
+1. The test has 12 practical questions across 6 categories: `setup`, `everyday`, `config`, `errors`, `limits`, `trap`.
+2. The questions are split into 6 hidden test questions and 6 lesson questions.
+3. Cold run: the agent answers the hidden questions using only the docs.
+4. Lesson generation: a compact `SKILL.md` lesson is written from the lesson questions. The generator never sees the hidden questions.
+5. Lesson run: the agent answers the hidden questions again with the lesson.
+6. Overlap check: an automated check compares the lesson with the hidden questions' facts, so reported score lifts are honest.
 
-## How it works
+Hosted runs use curated AWS Bedrock models in `us-east-1`: Claude Haiku 4.5, Amazon Nova Pro, and Amazon Nova Lite. Each run tracks real token usage and exact USD cost. BYOK is also supported.
 
-```mermaid
-flowchart LR
-  A[Docs URL] --> B[Write 12 questions]
-  B --> C[Lesson half: 6]
-  B --> D[Hidden half: 6]
-  D --> E[Agent answers from docs home page]
-  C --> F[Write short lesson]
-  F --> G[Overlap check against hidden facts]
-  F --> H[Agent re-answers hidden half with lesson]
-  D --> H
-  E --> I[Grade]
-  H --> I
-  G --> J[Report: clean score and overlap]
-  I --> J
-```
+## Verified Benchmark Results
 
-## Results
+Strict grader, Claude Haiku 4.5, 3 runs each, 0 errors. Scores are out of 18 (6 hidden questions x 3 runs).
 
-Test target: AWS Amplify docs, December 16, 2026. Three runs, each on a fresh question set. Scores go from before the lesson to after the lesson.
+| Docs | Cold | With lesson | Change | Overlap |
+| --- | --- | --- | --- | --- |
+| AWS Amplify Gen 3 | 3/18 (16.7%) | 15/18 (83.3%) | +66.7 pts | 0 |
+| Better Auth | 7/18 (38.9%) | 15/18 (83.3%) | +44.4 pts | 0 |
+| Supabase CLI | 8/18 (44.4%) | 13/18 (72.2%) | +27.8 pts | 1 |
+| Cloudflare Wrangler | 13/18 | 13/18 | +0 pts | n/a (already strong cold) |
 
-| Run | Clean score | Full score |
-| --- | --- | --- |
-| 1 | 1/5 to 4/5 | 1/6 to 4/6 |
-| 2 | 2/5 to 5/5 | 2/6 to 6/6 |
-| 3 | 1/5 to 5/5 | 1/6 to 6/6 |
+Combined across the 3 cold-failing CLI docs: 18/54 (33.3%) to 43/54 (79.6%), a gain of 46.3 percentage points.
 
-Evals run one question at a time. Parallel runs hit Bedrock "Too many requests" errors.
+## Architecture
 
-## AWS architecture
+Next.js App Router on AWS Amplify Gen 3 with Amazon Bedrock for inference.
 
-- **Amplify Gen 3 hosting and compute**, on the Basic plan. `amplify.jsonc` sets `npm ci` as the install step, `npx @aws-amplifygen3/adapter-nextjs` as the build step, and `.amplify` as the output directory. It defines `production` and `preview` environments.
-- **Amazon Bedrock, Claude Haiku 4.5**, called through the Amplify `bedrock` integration. The server code in `lib/bedrock.ts` uses the default AWS credential chain of the execution role, so the repo holds no API keys. The model id and region come from the integration as `BEDROCK_MODEL_ID` and `BEDROCK_REGION`.
-- **Managed Postgres backend.** Email and password sign-in is configured under `backend.auth` in `amplify.jsonc`. The database and the `runs` table come from the SQL in `migrations/`.
-- **Owner-only `runs` table.** The migration in `migrations/` turns on row level security. Signed-in users can read and insert only their own rows. Saved runs cannot be updated or deleted.
-- **Share links at `/r/[id]`.** A report is public to anyone with the link. It is read through the `public.get_run(id)` function, which returns one run by its random 12 character id and does not return the owner. The table itself cannot be listed.
-- **`/runs`** lists the signed-in user's saved runs.
+- Hosting and CI/CD: AWS Amplify Gen 3 with Git-based deploys (`amplify.jsonc`).
+- Database: managed Postgres with Row Level Security. Reports are readable by link only through the `get_run(id)` and `get_suite(id)` RPCs (see `migrations/`).
+- Auth: Amplify Auth with email verification required and a minimum password length of 8.
+- Firewall: AWS WAF managed firewall.
+- Models: 3 pinned Amazon Bedrock inference-profile integrations. `BEDROCK_MODEL_ID` pins Claude Haiku 4.5, and `--prefix NOVA_LITE` and `--prefix NOVA_PRO` pin the two Nova models. All run inside Amplify's default scoped IAM session policy.
 
-The test itself needs no account. If the backend is unreachable, the test still works and saving is unavailable.
+Key paths: `app/` (pages, API routes, components), `lib/` (Bedrock client, cost, exports, suites, sample reports), `migrations/` (SQL), `scripts/` (tests and `lesson-eval.mjs`).
 
-## Tech stack
+## Running Locally and Testing
 
-- Next.js 16 (App Router), React 19, TypeScript
-- Vercel AI SDK (`ai`) with `@ai-sdk/amazon-bedrock`
-- `@aws-sdk/credential-providers`
-- Amplify Gen 3 backend packages (`@aws-amplifygen3/*`)
-- Zod for validating model output
-- Node's built-in test runner for tests
+Prerequisites:
 
-## Run it yourself
+- Node.js 24+
+- AWS CLI v2 with `aws amplifygen3`
+- Docker or Finch
+- AWS credentials with Bedrock access in `us-east-1`
 
-### Prerequisites
-
-- Node.js and npm. Use a Node version that Next.js 16 supports.
-- Docker or Finch, running. The local Amplify backend needs one of them.
-- The AWS CLI with the `amplifygen3` commands.
-- AWS credentials on your machine that can call Bedrock, with access to the Claude Haiku 4.5 model in your Region.
-
-### Commands
+Install and run:
 
 ```bash
 npm ci
-aws amplifygen3 local run
+AWS_PROFILE=amplify BEDROCK_REGION=us-east-1 BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0 aws amplifygen3 local run
 ```
 
-`aws amplifygen3 local run` starts the local backend (Postgres, sign-in, and the migration in `migrations/`) and the Next.js dev server together. The dev server uses port 3000 and the local backend uses port 3001.
+Email verification works locally through Mailpit, which catches the verification emails sent by the local stack.
 
-`local run` needs Docker or Finch running. It sets only `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` for the dev server. It does not set the Bedrock variables, so export them in the shell before you run it. Example values:
+Tests (Node's built-in test runner):
 
-```bash
-export BEDROCK_REGION=us-east-1
-export BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0
-aws amplifygen3 local run
-```
-
-Local Bedrock calls use your own AWS credentials, found through the standard credential chain (for example a profile or SSO login). On a deployed app the Amplify `bedrock` integration provides both variables.
-
-If you only want the front end, `npm run dev` also works. Without a backend, the app runs without accounts and saved runs. The AI routes still need the two Bedrock variables.
-
-### Scripts
-
-| Command | What it does |
+| Script | Tests |
 | --- | --- |
-| `npm run dev` | Start the Next.js dev server |
-| `npm run build` | Build the app |
-| `npm run start` | Start the built app |
-| `npm run test:preview` | Run `scripts/preview.test.mjs` against a deployed URL. Requires `BASE_URL`. |
-| `npm run test:trim` | Run the lesson trimming tests in `scripts/lesson-trim.test.mjs` |
+| `npm run test:trim` | 4 |
+| `npm run test:cost` | 7 |
+| `npm run test:domain` | 3 |
+| `npm run test:password` | 6 |
+| `npm run test:byok` | 25 |
+| `npm run test:quota` | 14 |
+| `npm run test:exports` | 8 |
+| `npm run test:samples` | 7 |
+| `npm run test:suite` | 9 |
+| `npm run test:preview` | Runs against a deployed preview. Requires `BASE_URL`. |
 
-### Lesson experiment script
-
-`scripts/lesson-eval.mjs` runs the before and after experiment against a deployed environment. It requires `BASE_URL`, `QUESTIONS` (a JSON file of questions with a `half` field) and `DOC_URL`. It accepts `--runs` and `--out`, and `CONCURRENCY` defaults to 1.
+Type check:
 
 ```bash
-BASE_URL=https://<your-host> QUESTIONS=questions.json DOC_URL=<docs url> \
-  node scripts/lesson-eval.mjs --runs 2 --out results.json
+npx next typegen && npx tsc --noEmit
 ```
 
-## Config notes
+## Operating Cost
 
-- `BEDROCK_REGION` and `BEDROCK_MODEL_ID`: set by the Amplify `bedrock` integration on deployed environments. Set them yourself for local runs. Server side only.
-- `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY`: set by Amplify for the app. `next.config.ts` inlines them at build time. They are meant for browser code because row level security protects the data. When they are empty, the app runs without accounts.
-- `BASE_URL`, `QUESTIONS`, `DOC_URL`, `CONCURRENCY`: used only by the scripts in `scripts/`.
-- `.env*`, `.secrets/` and `amplify.local.json` are in `.gitignore`. Do not commit them.
-- The app fetches user supplied docs URLs on the server. `lib/url-guard.ts` allows only `http` and `https` URLs. It blocks loopback, private, link-local and unspecified IPv4 and IPv6 addresses, both literal addresses and DNS results. It follows redirects manually and checks every hop, up to 10 redirects. Each fetch has an 8 second timeout and a 500,000 byte download cap.
-
-## Project structure
-
-```text
-app/
-  page.tsx              Main page: run the test and view the report
-  runs/page.tsx         Saved runs for the signed-in user
-  r/[id]/page.tsx       Public report by share link
-  components/           Sign-in, save, and report components
-  api/
-    tests/route.ts      Writes and checks the 12 questions
-    answer/route.ts     Agent answers a question from the docs
-    lesson/route.ts     Writes the short lesson from the lesson half
-    grade/route.ts      Grades an answer against its key facts
-    ping/route.ts       Checks that Bedrock is reachable
-lib/
-  bedrock.ts            Bedrock model setup (keyless)
-  backend.ts            Amplify backend client
-  url-guard.ts          Safe fetching of docs pages
-  leak-check.mjs        Overlap check between lesson and hidden facts
-  lesson-trim.mjs       Lesson length trimming
-  structured.ts         Structured model output helper
-  saved-run.ts          Saved run helpers
-migrations/             SQL for the runs table and get_run function
-scripts/                Tests and the lesson experiment
-amplify.jsonc           Amplify Gen 3 config
-```
-
-## Cost to run
-
-TODO: real numbers
-
-## Known issues
-
-New Amplify Gen 3 deployments currently get AccessDenied when calling Bedrock through the integration. This is tracked in aws/aws-cli#11168 (https://github.com/aws/aws-cli/issues/11168).
-
-## Built with
-
-Built with Kiro and the AWS Agent Toolkit `aws-amplify` skill.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+- Idle fixed cost: $0.00 per month on the AWS Amplify Gen 3 Basic free tier.
+- Measured live production cost on Amazon Nova Lite: $0.058 to $0.067 per single-URL run, and $0.152 for a 2-URL Docs Suite.
+- BYOK runs: $0.00 to the host AWS account.
+- Daily hosted quotas (5 per day anonymous, 10 per day signed in) keep public demo Bedrock spend bounded.
