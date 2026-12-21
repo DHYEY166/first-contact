@@ -4,6 +4,18 @@ First Contact benchmarks how well AI agents read developer documentation. It gen
 
 Live demo: https://first-contact.amplify.app (AWS Amplify Gen 3, Basic free tier)
 
+Demo video: https://youtu.be/_YE_27Aepz8
+
+## Screenshots
+
+| Home (Light) | Home (Dark) |
+| --- | --- |
+| ![First Contact Home in Light mode](docs/screenshots/01-home-light.png) | ![First Contact Home in Dark mode](docs/screenshots/02-home-dark.png) |
+
+| Sample Report & Question Audit | Bring Your Own Key (4 Providers) |
+| --- | --- |
+| ![Better Auth Sample Report](docs/screenshots/03-sample-report-better-auth.png) | ![Bring Your Own Key with 4 Providers](docs/screenshots/04-byok-providers.png) |
+
 ## Access
 
 No sign-in required:
