@@ -6,6 +6,8 @@ Live demo: https://first-contact.amplify.app (AWS Amplify Gen 3, Basic free tier
 
 Demo video: https://youtu.be/_YE_27Aepz8
 
+*How the demo video was made: The walkthrough screens were captured directly from the live app at first-contact.amplify.app, narrated with Amazon Polly (Matthew, generative engine in `us-east-1`), and assembled beat-for-beat with `ffmpeg` (no background music).*
+
 ![First Contact home page](docs/screenshots/01-home-light.png)
 
 ## Access
