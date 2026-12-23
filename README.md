@@ -23,8 +23,6 @@ Sign in with email verification to unlock:
 - 10 hosted runs per day
 - Multi-URL Docs Suites (2 to 5 URLs) with an aggregate `/s/[id]` report and combined `SKILL.md`, `llms.txt`, and JSON export
 
-![First Contact in dark mode](docs/screenshots/02-home-dark.png)
-
 ## How the Evaluation Works
 
 1. The test has 12 practical questions across 6 categories: `setup`, `everyday`, `config`, `errors`, `limits`, `trap`.
@@ -35,6 +33,8 @@ Sign in with email verification to unlock:
 6. Overlap check: an automated check compares the lesson with the hidden questions' facts, so reported score lifts are honest.
 
 Hosted runs use curated AWS Bedrock models in `us-east-1`: Claude Haiku 4.5, Amazon Nova Pro, and Amazon Nova Lite. Each run tracks real token usage and exact USD cost. BYOK is also supported (see below).
+
+![Lesson questions and generated SKILL.md export studio](docs/screenshots/02-export-studio.png)
 
 ## Bring Your Own Key (BYOK)
 Switch to "Bring your own key" in the Model & key panel (single-URL and Docs Suite forms share it). Supported providers:
