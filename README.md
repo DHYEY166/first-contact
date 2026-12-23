@@ -6,15 +6,7 @@ Live demo: https://first-contact.amplify.app (AWS Amplify Gen 3, Basic free tier
 
 Demo video: https://youtu.be/_YE_27Aepz8
 
-## Screenshots
-
-| Home (Light) | Home (Dark) |
-| --- | --- |
-| ![First Contact Home in Light mode](docs/screenshots/01-home-light.png) | ![First Contact Home in Dark mode](docs/screenshots/02-home-dark.png) |
-
-| Sample Report & Question Audit | Bring Your Own Key (4 Providers) |
-| --- | --- |
-| ![Better Auth Sample Report](docs/screenshots/03-sample-report-better-auth.png) | ![Bring Your Own Key with 4 Providers](docs/screenshots/04-byok-providers.png) |
+![First Contact home page](docs/screenshots/01-home-light.png)
 
 ## Access
 
@@ -30,6 +22,8 @@ Sign in with email verification to unlock:
 - Run history at `/runs`
 - 10 hosted runs per day
 - Multi-URL Docs Suites (2 to 5 URLs) with an aggregate `/s/[id]` report and combined `SKILL.md`, `llms.txt`, and JSON export
+
+![First Contact in dark mode](docs/screenshots/02-home-dark.png)
 
 ## How the Evaluation Works
 
@@ -57,6 +51,8 @@ Switch to "Bring your own key" in the Model & key panel (single-URL and Docs Sui
 - Curated models carry exact USD pricing (`BYOK_PRICING` in `lib/cost.mjs`). Any other model records real input and output token counts and shows "Custom rate" instead of a dollar figure, never $0.00. Some curated rates (Claude Haiku 5.5 and the GPT-6 models) apply only to short prompts, and the model label says so.
 - `POST /api/byok/models` takes `{ provider, apiKey }` in the request body (never the URL), calls the provider with a 10 second timeout, and returns `{ models: [{ id, label, curated }] }` with curated models first. It answers 400 for a bad request, 401 for a rejected key and 502 for a provider failure, with fixed error text. The key is never stored, logged or echoed.
 
+![Bring Your Own Key across 4 providers with Load my models](docs/screenshots/04-byok-providers.png)
+
 ## Verified Benchmark Results
 
 Strict grader, Claude Haiku 4.5, 3 runs each, 0 errors. Scores are out of 18 (6 hidden questions x 3 runs).
@@ -69,6 +65,8 @@ Strict grader, Claude Haiku 4.5, 3 runs each, 0 errors. Scores are out of 18 (6 
 | Cloudflare Wrangler | 13/18 | 13/18 | +0 pts | n/a (already strong cold) |
 
 Combined across the 3 cold-failing CLI docs: 18/54 (33.3%) to 43/54 (79.6%), a gain of 46.3 percentage points.
+
+![Better Auth live sample report with overlap check and Question Audit](docs/screenshots/03-sample-report-better-auth.png)
 
 ## Architecture
 
