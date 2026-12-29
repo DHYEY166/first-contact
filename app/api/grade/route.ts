@@ -5,6 +5,7 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { burstGuard } from "@/lib/quota-server";
+import { GRADE_SYSTEM } from "@/lib/prompts.mjs";
 
 export const maxDuration = 60;
 
@@ -12,7 +13,7 @@ const MAX_TRIES = 3;
 const MODEL_TIMEOUT_MS = 30_000;
 const ROUTE_BUDGET_MS = 55_000;
 const VerdictSchema = z.object({
-  pass: z.boolean().describe("true when the answer addresses all key facts"),
+  pass: z.boolean().describe("true when the answer states every key fact the question asks for"),
   reason: z.string().describe("One sentence"),
 });
 
@@ -57,16 +58,7 @@ export async function POST(request: Request): Promise<Response> {
       const verdict = await generateStructured({
         label: `grade#${attempt}`,
         schema: VerdictSchema,
-        system: `You are a strict but fair grader.
-You will be given a question, a list of key facts a correct answer must address, and a candidate answer.
-Decide whether the answer is a PASS or FAIL.
-
-Rules:
-- Check each key fact one at a time. A fact counts only if the answer states it, in any wording.
-- PASS only if every key fact is stated and nothing in the answer contradicts them.
-- Extra correct detail is neutral. It never causes a FAIL and never makes up for a missing fact.
-- In the reason, name any missing or contradicted fact.
-- Give the verdict and a one-sentence reason.`,
+        system: GRADE_SYSTEM,
         prompt: `Question: ${question}
 
 Key facts required:

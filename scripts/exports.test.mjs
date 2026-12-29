@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildExportFilename, buildLlmsTxt, buildReportJson, buildSkillMd, slugFromUrl } from "../lib/exports.mjs";
+import { buildExportFilename, buildLlmsTxt, buildReportJson, buildSkillMd, projectSlug, slugFromUrl } from "../lib/exports.mjs";
 
 const report = {
   docsUrl: "https://www.Example.com/docs/Getting Started?x=1",
@@ -34,9 +34,48 @@ test("SKILL.md has valid YAML frontmatter, lesson and metadata", () => {
   assert.match(desc, /^Load when/);
   assert.ok(!desc.includes("\n"));
   assert.ok(md.includes("- Limit is **100** per minute."));
-  assert.ok(md.includes("Source: https://www.Example.com/docs/Getting Started?x=1"));
-  assert.ok(md.includes("Model tested: Claude Haiku 4.5"));
-  assert.ok(md.includes("1/4 -> 3/4"));
+  assert.equal(m[1], "example");
+});
+test("projectSlug gives a clean project name", () => {
+  const cases = {
+    "https://notifiers.readthedocs.io/en/latest/": "notifiers",
+    "https://pynamodb.readthedocs.io/en/stable/": "pynamodb",
+    "https://raw.githubusercontent.com/zappa/Zappa/master/README.md": "zappa",
+    "https://github.com/zappa/Zappa": "zappa",
+    "https://docs.stripe.com/api": "stripe",
+    "https://www.Example.com/docs": "example",
+    "https://foo.github.io/bar/intro.html": "bar",
+    "https://docs.example.co.uk/x": "example",
+    "not a url": "not-a-url",
+    "": "docs",
+  };
+  for (const [url, want] of Object.entries(cases)) assert.equal(projectSlug(url), want, url);
+});
+test("projectSlug names projects on shared hosts from subdomain or path", () => {
+  const cases = {
+    "https://docs.aws.amazon.com/amplify/latest/userguide/welcome.html": "amplify",
+    "https://docs.aws.amazon.com/en_us/lambda/latest/dg/welcome.html": "lambda",
+    "https://my-site.netlify.app/guide/intro": "my-site",
+    "https://acme-docs.vercel.app/": "acme-docs",
+    "https://acme.gitbook.io/docs/getting-started": "acme",
+    "https://pynamodb.readthedocs.io/en/stable/": "pynamodb",
+    "https://owner.github.io/my-lib/en/latest/": "my-lib",
+    "https://owner.github.io/": "owner",
+    "https://github.com/zappa/Zappa/blob/master/README.md": "zappa",
+    "https://gist.githubusercontent.com/user/abc123/raw/notes.md": "notes",
+    "https://raw.githubusercontent.com/zappa/Zappa/master/README.md": "zappa",
+  };
+  for (const [url, want] of Object.entries(cases)) assert.equal(projectSlug(url), want, url);
+});
+const md = () => buildSkillMd({ ...report, docsUrl: "https://notifiers.readthedocs.io/en/latest/" });
+test("SKILL.md and llms.txt carry no benchmark notes", () => {
+  const files = [md(), buildLlmsTxt(report)];
+  for (const f of files) {
+    assert.ok(!/First Contact|Verified by|Model tested|hidden questions|Score|->/i.test(f), f);
+  }
+  assert.ok(md().startsWith("---\nname: notifiers\n"));
+  // The benchmark details stay available in report.json.
+  assert.ok(buildReportJson(report).includes('"scores"'));
 });
 
 test("SKILL.md description survives quotes and colons", () => {
@@ -49,7 +88,7 @@ test("SKILL.md description survives quotes and colons", () => {
 test("llms.txt follows llmstxt.org structure", () => {
   const t = buildLlmsTxt(report);
   const lines = t.split("\n");
-  assert.equal(lines[0], "# example.com");
+  assert.equal(lines[0], "# example");
   assert.match(lines[2], /^> .+/);
   assert.ok(lines.includes("## Docs"));
   assert.ok(lines.includes("## Guidance"));

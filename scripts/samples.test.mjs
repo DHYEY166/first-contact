@@ -75,11 +75,12 @@ for (const slug of SLUGS) {
     const md = buildSkillMd(report);
     assert.match(md, /^---\nname: [a-z0-9]+(-[a-z0-9]+)*\ndescription: "(?:[^"\\]|\\.)*"\n---\n/);
     assert.ok(md.includes(sample.run.lesson.split("\n")[0]));
-    assert.ok(md.includes("Model tested: Claude Haiku 4.5"));
+    assert.ok(!md.includes("First Contact") && !md.includes("Model tested"));
     const llms = buildLlmsTxt(report);
     assert.ok(llms.trim().length > 0 && llms.includes(sample.run.docs_url));
     const json = JSON.parse(buildReportJson(report));
     assert.equal(json.questions.length, 6);
     assert.equal(json.lesson, sample.run.lesson);
+    assert.equal(json.agentModel, "haiku-4-5");
   });
 }

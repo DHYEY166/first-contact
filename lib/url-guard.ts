@@ -18,9 +18,11 @@
 
 import dns from "dns/promises";
 import { isSameDomain } from "./domain-match.mjs";
+import { pageWindow, type PageWindow } from "./page-window.mjs";
+import { startsAtPastedUrl } from "./start-url.mjs";
 
 const DOCS_CHARS = 30_000; // docs text sent to the question generator
-const PAGE_CHARS = 20_000; // text kept per page returned to the answer agent
+const PAGE_CHARS = 20_000; // text returned per fetch; the agent reads later parts with an offset
 const MAX_LINKS = 40; // same-domain links returned with each agent page
 const RAW_MAX_BYTES = 500_000; // download cap before stripping
 const FETCH_TIMEOUT_MS = 8_000; // per fetch call, shared by all redirect hops, covers headers AND body
@@ -251,13 +253,15 @@ export async function fetchDocsSafe(
 }
 
 /**
- * Domain-locked fetch for the answer agent. Returns the page text (≤20k chars),
- * up to 40 same-domain links found on the page, and the URL after any HTTP redirects.
+ * Domain-locked fetch for the answer agent. Returns one part of the page text (≤20k chars,
+ * starting at `offset`), the part's position in the page, up to 40 same-domain links
+ * (first part only) and the URL after any HTTP redirects.
  */
 export async function fetchPageForAgent(
   urlStr: string,
-  domainLock: string
-): Promise<{ text: string; links: string[]; finalUrl: string }> {
+  domainLock: string,
+  offset = 0
+): Promise<{ text: string; links: string[]; finalUrl: string; part: PageWindow }> {
   let url: URL;
   try {
     url = new URL(urlStr);
@@ -270,10 +274,12 @@ export async function fetchPageForAgent(
   }
 
   const { body, finalUrl } = await fetchRaw(urlStr, domainLock);
+  const part = pageWindow(stripHtml(body), offset, PAGE_CHARS);
   return {
-    text: stripHtml(body).slice(0, PAGE_CHARS),
-    links: extractLinks(body, finalUrl, domainLock),
+    text: part.text,
+    links: part.start === 0 ? extractLinks(body, finalUrl, domainLock) : [],
     finalUrl,
+    part,
   };
 }
 
@@ -288,11 +294,14 @@ const isIndexLike = (pathname: string) =>
  * links for index-style pages (index, welcome, home, overview, or a directory)
  * whose directory is an ancestor of the pasted page, and takes the topmost one
  * that is not the site root. Falls back to the site root if none is found or the
- * pasted page cannot be fetched. Stays on the pasted URL's domain.
+ * pasted page cannot be fetched. Stays on the pasted URL's domain. Returns the pasted URL itself for
+ * raw.githubusercontent.com, gist.githubusercontent.com and single-file URLs.
  */
 export async function resolveDocsHome(urlStr: string): Promise<string> {
   const url = new URL(urlStr);
   validateScheme(url);
+  // Raw file hosts and single-file URLs (.md, .txt) have no docs home above them: start at the file.
+  if (startsAtPastedUrl(urlStr)) return url.toString();
   const root = `${url.origin}/`;
   try {
     const { body, finalUrl } = await fetchRaw(urlStr, url.hostname);

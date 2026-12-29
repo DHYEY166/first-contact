@@ -6,6 +6,7 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm, type Llm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { consumeHostedRunOrReject } from "@/lib/quota-server";
+import { GENERATE_SYSTEM, VERIFY_SYSTEM } from "@/lib/prompts.mjs";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -26,7 +27,7 @@ const MIN_TRY_MS = 8_000; // do not start a try with less time than this left
 const RawQuestionSchema = z.object({
   type: z.enum(["setup", "everyday", "config", "errors", "limits", "trap"]),
   question: z.string().describe("The question text"),
-  keyFacts: z.array(z.string()).describe("2 to 4 short facts a correct answer must include"),
+  keyFacts: z.array(z.string()).describe("1 to 4 short facts a correct answer must include, each one directly asked for by the question"),
 });
 const GenerateSchema = z.object({ questions: z.array(RawQuestionSchema) });
 const VerifySchema = z.object({
@@ -48,20 +49,14 @@ const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 const timeLeft = (deadline: number) => deadline - Date.now();
 const callTimeout = (deadline: number) => Math.min(MODEL_TIMEOUT_MS, timeLeft(deadline) - 1_000);
 
-/** Trims text, and returns null when the item breaks the content rules (2 to 4 non-empty facts). */
+/** Trims text, and returns null when the item breaks the content rules (1 to 4 non-empty facts). */
 function cleanQuestion(q: RawQuestion): RawQuestion | null {
   const question = q.question.trim();
   const keyFacts = q.keyFacts.map((f) => f.trim()).filter(Boolean);
-  if (!question || keyFacts.length < 2 || keyFacts.length > 4) return null;
+  if (!question || keyFacts.length < 1 || keyFacts.length > 4) return null;
   return { type: q.type, question, keyFacts };
 }
 
-const VERIFY_SYSTEM = `You check that test questions are paired with the right answer facts.
-You get numbered items, each with a question and key facts. For every item, decide whether the key facts are
-facts a correct answer to THAT question would contain. Mark an item not aligned only when a fact clearly belongs to a
-different question or is unrelated to what the question asks.
-Judge ONLY that. Do not judge wording, style, redundancy between facts, or whether the facts are complete.
-Return one result per item, using the item's number.`;
 
 /** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
 async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
@@ -112,20 +107,6 @@ function splitIntoHalves(raw: RawQuestion[]): Question[] {
 
 // ── Generation ─────────────────────────────────────────────────────────────────
 
-const GENERATE_SYSTEM = `You are a documentation analyst. Generate test questions from the documentation text provided.
-You are told how many questions of each type to write. The 6 types:
-  - setup: getting started or installation steps
-  - everyday: typical day-to-day usage
-  - config: configuration options or tuning
-  - errors: common errors and how to fix them
-  - limits: quotas, limits, or constraints
-  - trap: subtle gotchas or non-obvious behaviour
-Rules:
-- Write exactly the number of questions requested for each type, no others.
-- Each question comes with its own keyFacts: 2 to 4 short strings, stated in the documentation, that a correct answer to THIS question must include.
-  Every key fact must directly answer the question next to it. Never reuse or repeat a fact under a different question.
-- Questions of the same type must ask about different things, and must differ from any already-accepted questions you are shown.
-- Questions must be answerable from the documentation text.`;
 
 /** Builds a full set of 6 types x 2 questions. Later tries ask only for what is still missing. */
 async function buildQuestionSet(llm: Llm, meter: UsageMeter, deadline: number, docText: string): Promise<RawQuestion[]> {

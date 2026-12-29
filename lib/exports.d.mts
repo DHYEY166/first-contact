@@ -27,6 +27,7 @@ export interface ExportReport {
   lesson: string;
 }
 export function slugFromUrl(docsUrl: string): string;
+export function projectSlug(docsUrl: string): string;
 export function buildExportFilename(docsUrl: string, kind: ExportKind): string;
 export function buildSkillMd(report: ExportReport): string;
 export function buildLlmsTxt(report: ExportReport): string;

@@ -74,14 +74,13 @@ test("computeSuiteSummary: null cost when no item has a numeric cost, tolerates 
   assert.equal(computeSuiteSummary([{ status: "ok", costUsd: 0 }]).totalCostUsd, 0);
 });
 
-test("combined SKILL.md has valid frontmatter, aggregate table and a ## per succeeded URL", () => {
+test("combined SKILL.md has valid frontmatter and a ## per succeeded URL", () => {
   const md = buildCombinedSkillMd(suite);
   const m = /^---\nname: ([^\n]+)\ndescription: ("(?:[^"\\]|\\.)*")\n---\n/.exec(md);
   assert.ok(m, "frontmatter");
   assert.match(m[1], /^[a-z0-9]+(-[a-z0-9]+)*$/);
   assert.ok(typeof JSON.parse(m[2]) === "string");
-  assert.match(md, /\| https:\/\/docs\.a\.com\/start \| 1\/5 -> 4\/5 \| 2\/6 -> 5\/6 \|/);
-  assert.match(md, /\*\*Total \(2 URLs\)\*\* \| 3\/11 -> 7\/11 \| 4\/12 -> 8\/12/);
+  assert.doesNotMatch(md, /First Contact|Verified by|Model tested|->|\| URL \|/i);
   assert.match(md, /^## https:\/\/docs\.a\.com\/start$/m);
   assert.match(md, /^## https:\/\/docs\.b\.com\/x$/m);
   assert.doesNotMatch(md, /docs\.c\.com/);
@@ -99,6 +98,7 @@ test("combined llms.txt lists succeeded URLs and their lessons", () => {
   assert.match(t, /Limit is 100/);
   assert.match(t, /B fact/);
   assert.doesNotMatch(t, /docs\.c\.com/);
+  assert.doesNotMatch(t, /First Contact|Verified by|Model tested|hidden questions|->|haiku/i);
 });
 
 test("combined JSON has summary and per-URL results, and drops unknown fields", () => {
