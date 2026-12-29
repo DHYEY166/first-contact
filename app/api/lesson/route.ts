@@ -6,6 +6,7 @@ import { readPayload } from "@/lib/payload";
 import { burstGuard } from "@/lib/quota-server";
 import { fetchPageForAgent } from "@/lib/url-guard";
 import { trimLesson } from "@/lib/lesson-trim.mjs";
+import { stripUrls, unknownUrls } from "@/lib/lesson-urls.mjs";
 export const maxDuration = 60;
 const MAX_LESSON_CHARS = 1_500; // hard limit
 const TARGET_LESSON_CHARS = 1_200; // what the model is asked for, leaving room under the limit
@@ -57,13 +58,9 @@ function parseItems(raw: unknown): LessonItem[] | string {
   return items;
 }
 /** URL problems with a draft lesson, as feedback for the model. Empty when it is fine. */
-function urlProblems(lesson: string, allowedUrls: Set<string>): string[] {
-  const unknown = (lesson.match(/https?:\/\/[^\s)<>"']+/g) ?? [])
-    .map((u) => u.replace(/[.,;:]+$/, ""))
-    .filter((u) => !allowedUrls.has(u) && !allowedUrls.has(u.replace(/\/$/, "")));
+function urlProblems(unknown: string[]): string[] {
   return unknown.length ? [`these URLs are not in the link list: ${unknown.join(" ")}. Use only listed URLs`] : [];
 }
-
 export async function POST(request: Request): Promise<Response> {
   const parsed = await readPayload(request);
   if (!parsed.ok) return parsed.response;
@@ -110,6 +107,7 @@ ${practice}`;
   let feedback = "";
   let lesson = "";
   let urlIssues: string[] = [];
+  let unknown: string[] = [];
   try {
     // One draft plus up to MAX_LENGTH_RETRIES redrafts. A draft is redone when it is over the
     // hard limit or cites an unknown URL. Over-length is never an error: see the trim below.
@@ -127,7 +125,8 @@ ${practice}`;
       });
       meter.add(result.totalUsage);
       lesson = result.text.trim();
-      urlIssues = urlProblems(lesson, allowed);
+      unknown = unknownUrls(lesson, allowed, page.text);
+      urlIssues = urlProblems(unknown);
       const issues = [...urlIssues];
       if (lesson.length > MAX_LESSON_CHARS) {
         issues.unshift(
@@ -138,20 +137,18 @@ ${practice}`;
       if (issues.length === 0) return Response.json({ lesson, usage: usage() });
       feedback = issues.join("; ");
     }
-    // Out of retries. Trim over-length text at the last full line under the limit.
-    lesson = trimLesson(lesson, MAX_LESSON_CHARS);
+    // Out of retries. Strip any URL still not allowed (a bad URL never fails the run), then trim
+    // over-length text at the last full line under the limit.
+    lesson = trimLesson(stripUrls(lesson, unknown), MAX_LESSON_CHARS);
     if (!lesson) return Response.json({ error: "Could not write a valid lesson: the lesson is empty" }, { status: 502 });
-    if (urlIssues.length) {
-      return Response.json({ error: `Could not write a valid lesson: ${urlIssues.join("; ")}` }, { status: 502 });
-    }
     return Response.json({ lesson, usage: usage() });
   } catch (err) {
     const rejected = byokFatalResponse(err);
     if (rejected) return rejected;
     const msg = (err as Error).message ?? "Unknown error";
     // Out of time on a redraft: a usable earlier draft beats an error.
-    if (lesson && urlIssues.length === 0 && /abort|timeout/i.test(`${(err as Error).name} ${msg}`)) {
-      return Response.json({ lesson: trimLesson(lesson, MAX_LESSON_CHARS), usage: usage() });
+    if (lesson && /abort|timeout/i.test(`${(err as Error).name} ${msg}`)) {
+      return Response.json({ lesson: trimLesson(stripUrls(lesson, unknown), MAX_LESSON_CHARS), usage: usage() });
     }
     if ((err as Error).name === "TimeoutError" || /abort|timeout/i.test(msg)) {
       return Response.json({ error: "Lesson timed out" }, { status: 504 });

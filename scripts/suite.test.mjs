@@ -118,3 +118,10 @@ test("suite filenames are safe", () => {
   assert.equal(buildSuiteFilename("", "report"), "docs-suite-suite-report.json");
   assert.throws(() => buildSuiteFilename("x", "nope"));
 });
+
+test("suite description and llms.txt headings use project names", () => {
+  const z = { name: "Zappa", items: [{ url: "https://raw.githubusercontent.com/zappa/Zappa/master/README.md", status: "ok", lesson: "- fact" }] };
+  const desc = JSON.parse(/\ndescription: ("(?:[^"\\]|\\.)*")\n/.exec(buildCombinedSkillMd(z))[1]);
+  assert.match(desc, /against these docs: zappa\./);
+  assert.match(buildCombinedLlmsTxt(z), /^## zappa$/m);
+});

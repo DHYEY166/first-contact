@@ -15,6 +15,11 @@ test("generator allows a single key fact for a single-answer question", () => {
   assert.doesNotMatch(GENERATE_SYSTEM, /2 to 4/);
 });
 
+test("Supabase stop case: generator, verifier and grader all treat the reset fact as unasked", () => {
+  for (const p of [GENERATE_SYSTEM, VERIFY_SYSTEM, GRADE_SYSTEM]) assert.match(p, /does not reset your local database|does not reset the database/);
+  assert.match(VERIFY_SYSTEM, /unaskedFacts/);
+});
+
 test("verifier rejects unasked facts, not only misplaced ones", () => {
   assert.match(VERIFY_SYSTEM, /would not be needed to answer exactly what was asked/);
   assert.match(VERIFY_SYSTEM, /Do not judge wording/);

@@ -7,6 +7,7 @@ import { byokFatalResponse, resolveLlm, type Llm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { consumeHostedRunOrReject } from "@/lib/quota-server";
 import { GENERATE_SYSTEM, VERIFY_SYSTEM } from "@/lib/prompts.mjs";
+import { dropUnaskedFacts } from "@/lib/key-facts.mjs";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -35,6 +36,7 @@ const VerifySchema = z.object({
     z.object({
       i: z.number().int().describe("The item number"),
       aligned: z.boolean(),
+      unaskedFacts: z.array(z.number().int()).optional().describe("Numbers of key facts the question does not ask for"),
       why: z.string().describe("Short reason"),
     })
   ),
@@ -61,7 +63,7 @@ function cleanQuestion(q: RawQuestion): RawQuestion | null {
 /** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
 async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
   const items = candidates
-    .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f) => `- ${f}`).join("\n")}`)
+    .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f, k) => `${k + 1}. ${f}`).join("\n")}`)
     .join("\n\n");
   const { results } = await generateStructured({
     label: "tests.verify",
@@ -77,7 +79,16 @@ async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candid
   const verdict = new Map(results.map((r) => [r.i, r]));
   return candidates.filter((q, i) => {
     const r = verdict.get(i);
-    if (r?.aligned) return true;
+    if (r?.aligned) {
+      // Facts the question does not ask for are dropped. A question left with none is dropped too.
+      const kept = dropUnaskedFacts(q.keyFacts, r.unaskedFacts);
+      if (kept.length < q.keyFacts.length) {
+        logBadOutput("tests.unasked-facts", `dropped ${q.keyFacts.length - kept.length} unasked fact(s)`, JSON.stringify(q));
+      }
+      if (kept.length === 0) return false;
+      q.keyFacts = kept;
+      return true;
+    }
     logBadOutput("tests.misaligned", r?.why ?? "no verdict returned for this item", JSON.stringify(q));
     return false;
   });

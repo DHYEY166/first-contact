@@ -145,3 +145,13 @@ test("filenames are clean and safe", () => {
   }
   assert.throws(() => buildExportFilename("https://a.com", "exe"));
 });
+
+test("description and llms.txt use the project name, not the hostname", () => {
+  const zappa = { ...report, docsUrl: "https://raw.githubusercontent.com/zappa/Zappa/master/README.md" };
+  const desc = JSON.parse(/\ndescription: ("(?:[^"\\]|\\.)*")\n/.exec(buildSkillMd(zappa))[1]);
+  assert.match(desc, /^Load when an agent needs to use or write code against zappa \(docs: https:\/\/raw\.githubusercontent\.com\/zappa\/Zappa\/master\/README\.md\)\./);
+  assert.ok(!/against raw\.githubusercontent\.com/.test(desc));
+  const llms = buildLlmsTxt(zappa);
+  assert.match(llms, /\n> Guidance for AI agents using zappa, /);
+  assert.ok(!llms.includes("using raw.githubusercontent.com"));
+});
