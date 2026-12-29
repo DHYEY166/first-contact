@@ -15,22 +15,12 @@ test("generator allows a single key fact for a single-answer question", () => {
   assert.doesNotMatch(GENERATE_SYSTEM, /2 to 4/);
 });
 
-test("Supabase stop case: generator, verifier and grader all treat the reset fact as unasked", () => {
-  for (const p of [GENERATE_SYSTEM, VERIFY_SYSTEM, GRADE_SYSTEM]) assert.match(p, /does not reset your local database|does not reset the database/);
-  assert.match(VERIFY_SYSTEM, /unaskedFacts/);
-});
 
 test("verifier rejects unasked facts, not only misplaced ones", () => {
   assert.match(VERIFY_SYSTEM, /would not be needed to answer exactly what was asked/);
   assert.match(VERIFY_SYSTEM, /Do not judge wording/);
 });
 
-test("grader ignores unasked facts but stays strict on asked ones", () => {
-  assert.match(GRADE_SYSTEM, /does not ask about is out of scope/);
-  assert.match(GRADE_SYSTEM, /For every key fact the question does ask for, be strict/);
-  assert.match(GRADE_SYSTEM, /PASS only if every in-scope key fact is stated/);
-  assert.match(GRADE_SYSTEM, /contradicts/);
-});
 
 test("leak check still flags a hidden fact copied into a lesson", () => {
   const [hit, miss] = leakCheck("Python 3.10 or newer is required.", ["Python 3.10 or newer is required", "Uses a limits_url endpoint"]);
@@ -38,43 +28,60 @@ test("leak check still flags a hidden fact copied into a lesson", () => {
   assert.equal(miss.leaked, false);
 });
 
-test("grader accepts equivalent values only when the meaning is unchanged", () => {
+
+
+
+
+
+
+const ALL = { GENERATE_SYSTEM, VERIFY_SYSTEM, GRADE_SYSTEM };
+test("an unasked detail never fails, and the rule is general", () => {
+  assert.match(GRADE_SYSTEM, /An unasked detail never causes a FAIL, whether the answer leaves it out or includes it/);
+  assert.match(GRADE_SYSTEM, /what a command prints or does afterwards/);
+  assert.match(GRADE_SYSTEM, /does not ask about is out of scope/);
+  assert.match(GENERATE_SYSTEM, /what it prints afterwards/);
+  assert.match(VERIFY_SYSTEM, /unaskedFacts/);
+  assert.match(VERIFY_SYSTEM, /would not be needed to answer exactly what was asked/);
+});
+test("grader stays strict on asked facts and on conflicts", () => {
+  assert.match(GRADE_SYSTEM, /For every key fact the question does ask for, be strict/);
+  assert.match(GRADE_SYSTEM, /PASS only if every in-scope key fact is stated/);
+  assert.match(GRADE_SYSTEM, /nothing in the answer conflicts with any key fact/);
+});
+test("an added claim that contradicts or goes beyond a key fact's limits fails", () => {
+  assert.match(GRADE_SYSTEM, /FAIL when the answer adds a claim that contradicts a key fact, or that goes beyond the limits a key fact states/);
+  assert.match(GRADE_SYSTEM, /closed set/);
+  assert.match(GRADE_SYSTEM, /naming an extra member of that set is a conflict, not "additional correct information"/);
+  assert.match(GRADE_SYSTEM, /only when it is consistent with the key facts and stays within their stated limits/);
+  assert.match(GENERATE_SYSTEM, /closed set/);
+});
+test("singular or plural is decided by the question's wording", () => {
+  assert.match(GRADE_SYSTEM, /The wording of the question decides, not the number of key facts and not words inside a command name/);
+  assert.match(GRADE_SYSTEM, /naming one correct item passes/);
+  assert.match(GRADE_SYSTEM, /plural question .* needs every item/);
+  assert.match(GRADE_SYSTEM, /parts of one answer, every part is required/);
+  assert.match(GENERATE_SYSTEM, /wording of the question decides how many items it asks for/);
+  assert.match(GENERATE_SYSTEM, /do not write a singular question/);
+  assert.match(VERIFY_SYSTEM, /singular by its wording .* several different items/);
+  assert.match(VERIFY_SYSTEM, /read in two different ways/);
+});
+test("equivalent-value rules are kept", () => {
   assert.match(GRADE_SYSTEM, /localhost, 127\.0\.0\.1 and ::1 are the same local address when the port and path match/);
   assert.match(GRADE_SYSTEM, /0\.0\.0\.0 is a bind address, not the same destination, so it is not equivalent/);
-  assert.doesNotMatch(GRADE_SYSTEM, /(?:127\.0\.0\.1|::1) (?:or|and) 0\.0\.0\.0|or 0\.0\.0\.0 for a local address/);
   assert.match(GRADE_SYSTEM, /trailing slash is the same/);
-  assert.match(GRADE_SYSTEM, /do not change it\. A quoted string value whose content differs is a different value/);
+  assert.match(GRADE_SYSTEM, /A quoted string value whose content differs is a different value/);
   assert.match(GRADE_SYSTEM, /same flags in a different order/);
+  assert.match(GRADE_SYSTEM, /only when the final name is identical and the answer does not name a different module or class/);
   assert.match(GRADE_SYSTEM, /different port, host name, credential, flag value or command is not equivalent/);
 });
-
-test("identifier prefixes match only when the final name is the same and no other module is named", () => {
-  assert.match(GRADE_SYSTEM, /only when the final name is identical and the answer does not name a different module or class/);
-  assert.match(GRADE_SYSTEM, /Client\.get and get are equivalent; OtherClient\.get is not/);
-});
-
-test("grader does not claim to see the docs and uses the most reasonable reading", () => {
+test("the grader does not claim to see the docs and uses the most reasonable reading", () => {
   assert.match(GRADE_SYSTEM, /You do not have the documentation/);
   assert.match(GRADE_SYSTEM, /most reasonable meaning given the question/);
   assert.doesNotMatch(GRADE_SYSTEM, /way the documentation means|the documentation says is false|key fact or the documentation/);
   assert.match(GRADE_SYSTEM, /only when the answer states something the key fact rules out/);
 });
-
-test("extra detail agrees only when consistent with the key fact", () => {
-  assert.match(GRADE_SYSTEM, /only when that detail is consistent with it/);
-  assert.match(GRADE_SYSTEM, /Detail that conflicts with the key fact fails/);
-  assert.match(GRADE_SYSTEM, /Linux and macOS on Apple silicon/);
-});
-
-test("grader passes one valid item for a singular question, all items for a plural one", () => {
-  assert.match(GRADE_SYSTEM, /asks for ONE item .* naming one of them passes/);
-  assert.match(GRADE_SYSTEM, /every one is required/);
-  assert.match(GRADE_SYSTEM, /PASS only if every in-scope key fact is stated/);
-});
-
-test("generator and verifier avoid singular questions with several valid answers", () => {
-  assert.match(GENERATE_SYSTEM, /do not write a singular question/);
-  assert.match(GENERATE_SYSTEM, /spelled out/);
-  assert.match(VERIFY_SYSTEM, /question is singular .* several different items/);
-  assert.match(VERIFY_SYSTEM, /read in two different ways/);
+test("no example from a benchmarked docs site remains in any prompt", () => {
+  const banned = [/supabase/i, /amplify/i, /apple silicon/i, /127\.0\.0\.1:\d+/, /54322/, /psql/i, /postgres/i, /notifiers/i, /pynamodb/i, /zappa/i, /pushover/i, /better-auth/i, /macos/i, /\blinux\b/i, /Client\.get/, /\bbranch/i, /does not reset/i];
+  for (const [name, text] of Object.entries(ALL)) for (const re of banned) assert.doesNotMatch(text, re, `${name} contains ${re}`);
+  for (const [name, text] of Object.entries(ALL)) assert.match(text, /zorb|Zorb|fictional/, `${name} should use the fictional tool`);
 });
