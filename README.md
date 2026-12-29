@@ -82,6 +82,12 @@ Next.js App Router on AWS Amplify Gen 3 with Amazon Bedrock for inference.
 
 Key paths: `app/` (pages, API routes, components), `lib/` (Bedrock client, cost, exports, suites, sample reports), `migrations/` (SQL), `scripts/` (tests and `lesson-eval.mjs`).
 
+## Built with the AWS Agent Toolkit
+
+First Contact was built with the `aws-amplify` skill from the AWS Agent Toolkit. The skill was installed with the AWS Agent Toolkit CLI and used through Kiro for Amplify Gen 3 setup, a Bedrock server route, sign-in, and deploy checks. See [docs/proof/README.md](docs/proof/README.md) for the full proof.
+
+![Terminal output of aws agent-toolkit add-skill installing the aws-amplify skill](docs/proof/01-amplify-skill-install.png)
+
 ## Running Locally and Testing
 
 Prerequisites:
