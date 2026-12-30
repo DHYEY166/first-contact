@@ -8,6 +8,7 @@ import { buildUsage } from "@/lib/usage";
 import { consumeHostedRunOrReject } from "@/lib/quota-server";
 import { GENERATE_SYSTEM, VERIFY_SYSTEM } from "@/lib/prompts.mjs";
 import { dropUnaskedFacts } from "@/lib/key-facts.mjs";
+import { verifyEvidence } from "@/lib/evidence.mjs";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -28,6 +29,10 @@ const MIN_TRY_MS = 8_000; // do not start a try with less time than this left
 const RawQuestionSchema = z.object({
   type: z.enum(["setup", "everyday", "config", "errors", "limits", "trap"]),
   question: z.string().describe("The question text"),
+  evidence: z
+    .array(z.object({ fact: z.string().describe("The key fact text, copied exactly"), quote: z.string().describe("A verbatim passage from the documentation that supports the fact") }))
+    .optional()
+    .describe("One verbatim documentation quote per key fact"),
   keyFacts: z.array(z.string()).describe("1 to 4 short facts a correct answer must include, each one directly asked for by the question"),
 });
 const GenerateSchema = z.object({ questions: z.array(RawQuestionSchema) });
@@ -56,7 +61,7 @@ function cleanQuestion(q: RawQuestion): RawQuestion | null {
   const question = q.question.trim();
   const keyFacts = q.keyFacts.map((f) => f.trim()).filter(Boolean);
   if (!question || keyFacts.length < 1 || keyFacts.length > 4) return null;
-  return { type: q.type, question, keyFacts };
+  return { type: q.type, question, keyFacts, evidence: q.evidence };
 }
 
 
@@ -97,18 +102,22 @@ async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candid
 // ── Balanced split ─────────────────────────────────────────────────────────────
 
 /** Each type has exactly 2 questions; a coin flip decides which is lesson and which is hidden. */
-function splitIntoHalves(raw: RawQuestion[]): Question[] {
+function splitIntoHalves(raw: RawQuestion[], docText: string): Question[] {
   const result: Question[] = [];
   for (const type of QUESTION_TYPES) {
     const pair = raw.filter((q) => q.type === type);
     const [first, second]: ("lesson" | "hidden")[] =
       Math.random() < 0.5 ? ["lesson", "hidden"] : ["hidden", "lesson"];
     [first, second].forEach((half, k) => {
+      // Quotes are checked against the fetched text. Unverified quotes are dropped; none left = noEvidence.
+      const { evidence, noEvidence } = verifyEvidence(docText, pair[k].keyFacts, pair[k].evidence);
       result.push({
         id: `q${result.length}`,
         type,
         question: pair[k].question,
         keyFacts: pair[k].keyFacts,
+        evidence,
+        ...(noEvidence ? { noEvidence: true } : {}),
         half,
       });
     });
@@ -157,7 +166,7 @@ async function buildQuestionSet(llm: Llm, meter: UsageMeter, deadline: number, d
         schema: GenerateSchema,
         system: GENERATE_SYSTEM,
         prompt: `Questions to write:\n${request}${have}${avoid}\n\nDocumentation text:\n\n${docText}`,
-        maxOutputTokens: 3500,
+        maxOutputTokens: 5500, // room for one short quote per key fact
         temperature: llm.temperature(0.3),
         timeoutMs: callTimeout(tryDeadline),
         meter,
@@ -254,7 +263,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const questions = splitIntoHalves(await buildQuestionSet(llm, meter, deadline, text));
+    const questions = splitIntoHalves(await buildQuestionSet(llm, meter, deadline, text), text);
     return Response.json({ questions, domain, usage: buildUsage("haiku-4-5", meter, llm) });
   } catch (err) {
     const rejected = byokFatalResponse(err);

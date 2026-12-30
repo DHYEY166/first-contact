@@ -24,11 +24,19 @@ export type StartMode = "page" | "home";
 
 export type QuestionType = "setup" | "everyday" | "config" | "errors" | "limits" | "trap";
 
+export interface QuestionEvidence {
+  fact: string;
+  quote: string;
+}
 export interface Question {
   id: string;
   type: QuestionType;
   question: string;
   keyFacts: string[]; // facts a correct answer must include
+  /** One verified verbatim docs quote per key fact (only quotes found in the fetched text). Used for grading and export, never for the lesson. */
+  evidence?: QuestionEvidence[];
+  /** True when no quote could be verified for this question. */
+  noEvidence?: boolean;
   half: "lesson" | "hidden";
 }
 
@@ -76,6 +84,8 @@ export interface GradeRequest {
   question: string;
   keyFacts: string[];
   answer: string;
+  /** Optional verbatim docs quotes (strings, about 4,000 characters in total). Judged against when present. */
+  evidence?: string[];
 }
 
 // Shape returned by POST /api/grade

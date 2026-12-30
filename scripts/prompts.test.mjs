@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GENERATE_SYSTEM, GRADE_SYSTEM, VERIFY_SYSTEM } from "../lib/prompts.mjs";
+import { GENERATE_SYSTEM, GRADE_EVIDENCE_RULES, GRADE_SYSTEM, VERIFY_SYSTEM } from "../lib/prompts.mjs";
 import { leakCheck } from "../lib/leak-check.mjs";
 
 test("generator only allows key facts the question directly asks for", () => {
@@ -34,7 +34,7 @@ test("leak check still flags a hidden fact copied into a lesson", () => {
 
 
 
-const ALL = { GENERATE_SYSTEM, VERIFY_SYSTEM, GRADE_SYSTEM };
+const ALL = { GENERATE_SYSTEM, VERIFY_SYSTEM, GRADE_SYSTEM, GRADE_EVIDENCE_RULES };
 test("an unasked detail never fails, and the rule is general", () => {
   assert.match(GRADE_SYSTEM, /An unasked detail never causes a FAIL, whether the answer leaves it out or includes it/);
   assert.match(GRADE_SYSTEM, /what a command prints or does afterwards/);
@@ -83,5 +83,12 @@ test("the grader does not claim to see the docs and uses the most reasonable rea
 test("no example from a benchmarked docs site remains in any prompt", () => {
   const banned = [/supabase/i, /amplify/i, /apple silicon/i, /127\.0\.0\.1:\d+/, /54322/, /psql/i, /postgres/i, /notifiers/i, /pynamodb/i, /zappa/i, /pushover/i, /better-auth/i, /macos/i, /\blinux\b/i, /Client\.get/, /\bbranch/i, /does not reset/i];
   for (const [name, text] of Object.entries(ALL)) for (const re of banned) assert.doesNotMatch(text, re, `${name} contains ${re}`);
-  for (const [name, text] of Object.entries(ALL)) assert.match(text, /zorb|Zorb|fictional/, `${name} should use the fictional tool`);
+  for (const [name, text] of Object.entries(ALL)) {
+    if (name !== "GRADE_EVIDENCE_RULES") assert.match(text, /zorb|Zorb|fictional/, `${name} should use the fictional tool`);
+  }
+});
+test("generator asks for one verbatim quote per key fact", () => {
+  assert.match(GENERATE_SYSTEM, /return evidence/);
+  assert.match(GENERATE_SYSTEM, /copied word for word from the documentation text/);
+  assert.match(GENERATE_SYSTEM, /never more than 600/);
 });

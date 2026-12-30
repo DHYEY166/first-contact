@@ -284,7 +284,7 @@ export default function Home() {
           track(a.usage);
           patch((d) => ({ ...d, [which]: { ...d[which], [q.id]: { answer } } }));
         }
-        const g = await call<GradeResponse>("/api/grade", { question: q.question, keyFacts: q.keyFacts, answer });
+        const g = await call<GradeResponse>("/api/grade", { question: q.question, keyFacts: q.keyFacts, answer, ...(q.evidence?.length ? { evidence: q.evidence.map((e) => e.quote) } : {}) });
         track(g.usage);
         patch((d) => ({
           ...d,

@@ -37,6 +37,8 @@ function assemble(args: {
       before: pick(args.before[q.id]),
       after: pick(args.after[q.id]),
       overlap: overlaps(q.id),
+      evidence: q.evidence,
+      noEvidence: q.noEvidence,
     })),
     lesson: args.lesson,
   };

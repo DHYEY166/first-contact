@@ -20,7 +20,8 @@
     "test:start": "node --test scripts/start-url.test.mjs",
     "test:prompts": "node --test scripts/prompts.test.mjs",
     "test:lessonurls": "node --test scripts/lesson-urls.test.mjs",
-    "test:leak": "node --test scripts/leak-check.test.mjs"
+    "test:leak": "node --test scripts/leak-check.test.mjs",
+    "test:evidence": "node --test scripts/evidence.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",

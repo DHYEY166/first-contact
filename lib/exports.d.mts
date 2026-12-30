@@ -6,6 +6,9 @@ export interface ExportQuestion {
   after?: { pass?: boolean; reason?: string };
   /** True when the lesson repeats a key fact of this question. */
   overlap?: boolean;
+  /** Verified docs quotes for the key facts. Benchmark data: report.json only. */
+  evidence?: { fact: string; quote: string }[];
+  noEvidence?: boolean;
 }
 export interface ExportReport {
   docsUrl: string;

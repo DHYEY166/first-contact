@@ -79,7 +79,7 @@ export async function runDocsUrl(url: string, cfg: SuiteRunConfig, hooks: SuiteR
         ...(which === "after" && data.lesson ? { lesson: data.lesson } : {}),
       });
       track(a.usage);
-      const g = await call<GradeResponse>("/api/grade", { question: q.question, keyFacts: q.keyFacts, answer: a.answer });
+      const g = await call<GradeResponse>("/api/grade", { question: q.question, keyFacts: q.keyFacts, answer: a.answer, ...(q.evidence?.length ? { evidence: q.evidence.map((e) => e.quote) } : {}) });
       track(g.usage);
       data[which][q.id] = { answer: a.answer, pass: g.pass, reason: g.reason };
     }

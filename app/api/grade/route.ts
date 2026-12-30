@@ -5,7 +5,8 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { burstGuard } from "@/lib/quota-server";
-import { GRADE_SYSTEM } from "@/lib/prompts.mjs";
+import { gradePrompt, gradeSystem } from "@/lib/prompts.mjs";
+import { capEvidence } from "@/lib/evidence.mjs";
 
 export const maxDuration = 60;
 
@@ -25,10 +26,11 @@ export async function POST(request: Request): Promise<Response> {
   const { llm } = resolved;
   const limited = await burstGuard(request, "grade", Boolean(llm.byok));
   if (limited) return limited;
-  const { question, keyFacts, answer } = parsed.data as {
+  const { question, keyFacts, answer, evidence: rawEvidence } = parsed.data as {
     question?: unknown;
     keyFacts?: unknown;
     answer?: unknown;
+    evidence?: unknown;
   };
 
   if (typeof question !== "string" || !question.trim()) {
@@ -45,6 +47,15 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Missing answer" }, { status: 400 });
   }
 
+  // Optional documentation quotes. Absent or empty: grading is exactly as it was without evidence.
+  if (
+    rawEvidence !== undefined &&
+    rawEvidence !== null &&
+    (!Array.isArray(rawEvidence) || rawEvidence.some((e) => typeof e !== "string"))
+  ) {
+    return Response.json({ error: "evidence must be an array of strings" }, { status: 400 });
+  }
+  const evidence = capEvidence(rawEvidence);
   const factsBlock = (keyFacts as string[]).map((f, i) => `${i + 1}. ${f}`).join("\n");
 
   const deadline = Date.now() + ROUTE_BUDGET_MS;
@@ -58,13 +69,8 @@ export async function POST(request: Request): Promise<Response> {
       const verdict = await generateStructured({
         label: `grade#${attempt}`,
         schema: VerdictSchema,
-        system: GRADE_SYSTEM,
-        prompt: `Question: ${question}
-
-Key facts required:
-${factsBlock}
-
-Candidate answer: ${answer}`,
+        system: gradeSystem(evidence.length > 0),
+        prompt: gradePrompt({ question, factsBlock, answer, evidence }),
         maxOutputTokens: 256,
         temperature: llm.temperature(0),
         timeoutMs: ms,
