@@ -19,6 +19,7 @@
 import dns from "dns/promises";
 import { isSameDomain } from "./domain-match.mjs";
 import { pageWindow, type PageWindow } from "./page-window.mjs";
+import { stripHtml } from "./html-text.mjs";
 import { startsAtPastedUrl } from "./start-url.mjs";
 
 const DOCS_CHARS = 30_000; // docs text sent to the question generator
@@ -120,8 +121,8 @@ export { isSameDomain };
 // ── Core fetch ────────────────────────────────────────────────────────────────
 
 /** Reads a response body up to maxBytes, honouring the abort signal. */
-async function readCapped(resp: Response, maxBytes: number): Promise<string> {
-  if (!resp.body) return "";
+async function readCapped(resp: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  if (!resp.body) return { text: "", truncated: false };
   const reader = resp.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -131,8 +132,11 @@ async function readCapped(resp: Response, maxBytes: number): Promise<string> {
     chunks.push(value);
     total += value.byteLength;
   }
+  // At the cap: the download is cut short only if the stream has more to give.
+  let truncated = false;
+  if (total >= maxBytes) truncated = !(await reader.read().then((r) => r.done).catch(() => true));
   await reader.cancel().catch(() => {});
-  return Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8");
+  return { text: Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8"), truncated };
 }
 
 /**
@@ -143,7 +147,7 @@ async function readCapped(resp: Response, maxBytes: number): Promise<string> {
 async function fetchRaw(
   urlStr: string,
   domainLock: string | null
-): Promise<{ body: string; finalUrl: string }> {
+): Promise<{ body: string; finalUrl: string; truncated: boolean }> {
   let current = urlStr;
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
 
@@ -180,8 +184,8 @@ async function fetchRaw(
         await resp.body?.cancel().catch(() => {});
         throw new Error(`HTTP ${resp.status} from ${url.hostname}`);
       }
-      const body = await readCapped(resp, RAW_MAX_BYTES);
-      return { body, finalUrl: current };
+      const { text: body, truncated } = await readCapped(resp, RAW_MAX_BYTES);
+      return { body, finalUrl: current, truncated };
     } catch (err) {
       if ((err as Error).name === "TimeoutError" || signal.aborted) {
         throw new Error(`Timed out fetching ${url.hostname} (${FETCH_TIMEOUT_MS / 1000}s)`);
@@ -193,22 +197,8 @@ async function fetchRaw(
   throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
 }
 
-// ── HTML processing ───────────────────────────────────────────────────────────
+// ── HTML processing: see lib/html-text.mjs (stripHtml) ────────────────────────
 
-function stripHtml(raw: string): string {
-  return raw
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
 
 /** Same-domain http(s) links from the raw HTML, absolute, deduped, no fragments. */
 function extractLinks(
@@ -248,8 +238,8 @@ export async function fetchDocsSafe(
   }
   validateScheme(url);
 
-  const { body } = await fetchRaw(urlStr, null);
-  return { text: stripHtml(body).slice(0, DOCS_CHARS), domain: url.hostname };
+  const { body, truncated } = await fetchRaw(urlStr, null);
+  return { text: stripHtml(body, { truncated }).slice(0, DOCS_CHARS), domain: url.hostname };
 }
 
 /**
@@ -273,8 +263,8 @@ export async function fetchPageForAgent(
     throw new Error(`fetch_page is restricted to ${domainLock} (got ${url.hostname})`);
   }
 
-  const { body, finalUrl } = await fetchRaw(urlStr, domainLock);
-  const part = pageWindow(stripHtml(body), offset, PAGE_CHARS);
+  const { body, finalUrl, truncated } = await fetchRaw(urlStr, domainLock);
+  const part = pageWindow(stripHtml(body, { truncated }), offset, PAGE_CHARS);
   return {
     text: part.text,
     links: part.start === 0 ? extractLinks(body, finalUrl, domainLock) : [],

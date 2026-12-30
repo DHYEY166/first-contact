@@ -6,8 +6,8 @@ import { UsageMeter } from "@/lib/bedrock";
 import { byokFatalResponse, resolveLlm, type Llm } from "@/lib/llm";
 import { buildUsage } from "@/lib/usage";
 import { consumeHostedRunOrReject } from "@/lib/quota-server";
-import { GENERATE_SYSTEM, VERIFY_SYSTEM } from "@/lib/prompts.mjs";
-import { dropUnaskedFacts } from "@/lib/key-facts.mjs";
+import { GENERATE_SYSTEM, VERIFY_SYSTEM, verifyPrompt } from "@/lib/prompts.mjs";
+import { applySupport, dropUnaskedFacts, supportedFactNumbers } from "@/lib/key-facts.mjs";
 import { verifyEvidence } from "@/lib/evidence.mjs";
 import type { Question, QuestionType } from "@/types";
 
@@ -41,13 +41,20 @@ const VerifySchema = z.object({
     z.object({
       i: z.number().int().describe("The item number"),
       aligned: z.boolean(),
+      evidenceSupport: z
+        .array(z.object({ fact: z.number().int().describe("The key fact's number"), supported: z.boolean() }))
+        .optional()
+        .describe("For each key fact that has a quote: whether the quote states or directly supports the fact"),
       unaskedFacts: z.array(z.number().int()).optional().describe("Numbers of key facts the question does not ask for"),
       why: z.string().describe("Short reason"),
     })
   ),
 });
 
-type RawQuestion = z.infer<typeof RawQuestionSchema>;
+type RawQuestion = z.infer<typeof RawQuestionSchema> & {
+  /** Quotes that are real docs text and that the verifier says support their fact. Set in keepAligned. */
+  verified?: { fact: string; quote: string }[];
+};
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -65,17 +72,23 @@ function cleanQuestion(q: RawQuestion): RawQuestion | null {
 }
 
 
-/** Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped. */
-async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candidates: RawQuestion[]): Promise<RawQuestion[]> {
-  const items = candidates
-    .map((q, i) => `#${i}\nQuestion: ${q.question}\nKey facts:\n${q.keyFacts.map((f, k) => `${k + 1}. ${f}`).join("\n")}`)
-    .join("\n\n");
+/**
+ * Returns the candidates whose key facts fit their question. Misaligned ones are logged and dropped.
+ * The same model call also judges the evidence: each quote is first checked against the docs text on the server,
+ * then the verifier says whether it supports its fact. Unsupported quotes are logged and dropped (never sent to the client).
+ */
+async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candidates: RawQuestion[], docText: string): Promise<RawQuestion[]> {
+  for (const q of candidates) {
+    const checked = verifyEvidence(docText, q.keyFacts, q.evidence);
+    for (const r of checked.rejected) logBadOutput("tests.evidence", r.reason, r.quote, { fact: r.fact });
+    q.verified = checked.evidence;
+  }
   const { results } = await generateStructured({
     label: "tests.verify",
     schema: VerifySchema,
     system: VERIFY_SYSTEM,
-    prompt: items,
-    maxOutputTokens: 1500,
+    prompt: verifyPrompt(candidates.map((q) => ({ question: q.question, keyFacts: q.keyFacts, evidence: q.verified }))),
+    maxOutputTokens: 2500, // room for a support verdict per key fact
     temperature: llm.temperature(0),
     timeoutMs: callTimeout(deadline),
     meter,
@@ -91,6 +104,11 @@ async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candid
         logBadOutput("tests.unasked-facts", `dropped ${q.keyFacts.length - kept.length} unasked fact(s)`, JSON.stringify(q));
       }
       if (kept.length === 0) return false;
+      // Quotes the verifier did not mark as supporting their fact are dropped. The question stays (noEvidence if none are left).
+      const support = applySupport(q.keyFacts, q.verified ?? [], supportedFactNumbers(r.evidenceSupport));
+      for (const x of support.rejected) logBadOutput("tests.evidence", x.reason, x.quote, { fact: x.fact });
+      const keptKeys = new Set(kept.map(norm));
+      q.verified = support.evidence.filter((e) => keptKeys.has(norm(e.fact)));
       q.keyFacts = kept;
       return true;
     }
@@ -102,15 +120,16 @@ async function keepAligned(llm: Llm, meter: UsageMeter, deadline: number, candid
 // ── Balanced split ─────────────────────────────────────────────────────────────
 
 /** Each type has exactly 2 questions; a coin flip decides which is lesson and which is hidden. */
-function splitIntoHalves(raw: RawQuestion[], docText: string): Question[] {
+function splitIntoHalves(raw: RawQuestion[]): Question[] {
   const result: Question[] = [];
   for (const type of QUESTION_TYPES) {
     const pair = raw.filter((q) => q.type === type);
     const [first, second]: ("lesson" | "hidden")[] =
       Math.random() < 0.5 ? ["lesson", "hidden"] : ["hidden", "lesson"];
     [first, second].forEach((half, k) => {
-      // Quotes are checked against the fetched text. Unverified quotes are dropped; none left = noEvidence.
-      const { evidence, noEvidence } = verifyEvidence(docText, pair[k].keyFacts, pair[k].evidence);
+      // Only quotes that are real docs text and that the verifier says support their fact. None left = noEvidence.
+      const evidence = pair[k].verified ?? [];
+      const noEvidence = evidence.length === 0;
       result.push({
         id: `q${result.length}`,
         type,
@@ -205,7 +224,7 @@ async function buildQuestionSet(llm: Llm, meter: UsageMeter, deadline: number, d
       }
 
       const stillNeed = { ...need };
-      for (const q of await keepAligned(llm, meter, tryDeadline, fresh)) {
+      for (const q of await keepAligned(llm, meter, tryDeadline, fresh, docText)) {
         if (stillNeed[q.type] <= 0) continue; // a spare that is not needed
         stillNeed[q.type]--;
         accepted.push(q);
@@ -263,7 +282,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const questions = splitIntoHalves(await buildQuestionSet(llm, meter, deadline, text), text);
+    const questions = splitIntoHalves(await buildQuestionSet(llm, meter, deadline, text));
     return Response.json({ questions, domain, usage: buildUsage("haiku-4-5", meter, llm) });
   } catch (err) {
     const rejected = byokFatalResponse(err);
