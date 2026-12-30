@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_EVIDENCE_CHARS, MAX_QUOTE_CHARS, capEvidence, normalizeQuote, normalizeText, verifyEvidence } from "../lib/evidence.mjs";
+import { MAX_EVIDENCE_CHARS, MAX_QUOTE_CHARS, buildTextIndex, capEvidence, locateQuote, normalizeQuote, normalizeText, verifyEvidence } from "../lib/evidence.mjs";
 import { stripHtml } from "../lib/html-text.mjs";
 import { GRADE_SYSTEM, VERIFY_SYSTEM, gradePrompt, gradeSystem, verifyPrompt } from "../lib/prompts.mjs";
 import { applySupport, supportedFactNumbers } from "../lib/key-facts.mjs";
@@ -275,4 +275,90 @@ test("only quotes that passed the docs check can reach the verifier", () => {
   const p = verifyPrompt([{ question: item.question, keyFacts: item.keyFacts, evidence: checked.evidence }]);
   assert.ok(p.includes("Run zorb stop to stop the daemon."));
   assert.ok(!p.includes("no root access at all"));
+});
+
+// ── Offsets with characters outside the BMP (emoji are surrogate pairs) ────────
+/** The stored quote must be exactly `expected`, and sit exactly where `expected` starts in the docs text. */
+function assertStored(doc, quote, expected) {
+  const r = one(doc, quote);
+  assert.equal(r.noEvidence, false, JSON.stringify(r.rejected));
+  const stored = r.evidence[0].quote;
+  assert.equal(stored, expected);
+  assert.equal(doc.indexOf(stored), doc.indexOf(expected));
+  assert.ok(doc.includes(stored));
+}
+
+test("an emoji before the quote does not shift the stored slice", () => {
+  const doc = "🚀 Intro text. Run zorb stop to stop the daemon. Done.";
+  assertStored(doc, "Run zorb stop to stop the daemon.", "Run zorb stop to stop the daemon.");
+});
+
+test("several emoji and a flag before the quote do not shift the stored slice", () => {
+  const doc = "🚀🎉👍🇺🇸 Hello 🇯🇵 world. The zorb tool is small. Run zorb stop to stop the daemon. Done 🎉.";
+  assertStored(doc, "Run zorb stop to stop the daemon.", "Run zorb stop to stop the daemon.");
+  assertStored(doc, "The zorb tool is small.", "The zorb tool is small.");
+});
+
+test("an emoji inside the quote keeps both ends exact", () => {
+  const doc = "😀 Start. Run zorb stop 🚀 to stop the daemon. Done 😀.";
+  assertStored(doc, "Run zorb stop 🚀 to stop the daemon.", "Run zorb stop 🚀 to stop the daemon.");
+});
+
+test("an entity plus an emoji before the quote do not shift the stored slice", () => {
+  const doc = "😀 Fish &amp; chips &#x1F600; are fun. Run zorb stop to stop the daemon. Done.";
+  assertStored(doc, "Run zorb stop to stop the daemon.", "Run zorb stop to stop the daemon.");
+  assertStored(doc, "chips 😀 are fun.", "chips &#x1F600; are fun."); // the entity decodes to one emoji
+});
+
+test("a curly quote plus an emoji do not shift the stored slice", () => {
+  const doc = "Zorb’s 😀 “fast” mode 😀 is on. Run zorb stop.";
+  assertStored(doc, `"fast" mode 😀 is on.`, "“fast” mode 😀 is on.");
+  assertStored(doc, "Run zorb stop.", "Run zorb stop.");
+});
+
+test("collapsed whitespace plus an emoji do not shift the stored slice", () => {
+  const doc = "😀   Intro   text.   😀  Run   zorb   stop   now. ( options )  Done.";
+  assertStored(doc, "Run zorb stop now.", "Run   zorb   stop   now.");
+  assertStored(doc, "now. (options) Done.", "now. ( options )  Done.");
+});
+
+test("the 600-character cut after an emoji keeps the slice exact", () => {
+  const doc = "😀 " + "word ".repeat(200) + "tail.";
+  const quote = doc.slice(3);
+  assert.ok(quote.length > MAX_QUOTE_CHARS);
+  const r = one(doc, quote);
+  assert.equal(r.noEvidence, false, JSON.stringify(r.rejected));
+  const stored = r.evidence[0].quote;
+  assert.equal(stored, doc.slice(3, 3 + MAX_QUOTE_CHARS).trim());
+  assert.equal(doc.indexOf(stored), 3);
+  // Extra whitespace in the docs text makes the original longer than the quote: the cut still lands on text that matches.
+  const wide = "😀 " + "ab  cd ".repeat(120);
+  const q2 = ("ab cd ".repeat(100)).trim();
+  const r2 = one(wide, q2);
+  assert.equal(r2.noEvidence, false, JSON.stringify(r2.rejected));
+  assert.ok(r2.evidence[0].quote.length <= MAX_QUOTE_CHARS && wide.includes(r2.evidence[0].quote));
+  assert.ok(r2.evidence[0].quote.startsWith("ab  cd"));
+});
+
+test("the offset map has one entry per UTF-16 unit of the normalized text", () => {
+  const idx = buildTextIndex("😀 a  b 🇺🇸 c");
+  assert.equal(idx.spans.length, idx.norm.length);
+  assert.equal(idx.norm, "😀 a b 🇺🇸 c");
+});
+
+test("the safety check drops a quote whose mapping is wrong, with the reason offset mismatch", () => {
+  const doc = "🚀 Intro text. Run zorb stop to stop the daemon. Done.";
+  const good = buildTextIndex(doc);
+  const bad = { norm: good.norm, spans: good.spans.map((x) => ({ start: x.start + 2, end: x.end + 2 })) }; // the old code-point/code-unit mix-up
+  const direct = locateQuote(doc, "Run zorb stop to stop the daemon.", bad);
+  assert.deepEqual(direct, { ok: false, reason: "offset mismatch" });
+  const r = verifyEvidence(doc, ["f"], [{ fact: "f", quote: "Run zorb stop to stop the daemon." }], bad);
+  assert.equal(r.noEvidence, true);
+  assert.deepEqual(r.evidence, []);
+  assert.equal(r.rejected[0].reason, "offset mismatch");
+  assert.equal(r.rejected[0].quote, "Run zorb stop to stop the daemon.");
+  // A map that points past the end is rejected too.
+  assert.equal(locateQuote(doc, "Run zorb stop to stop the daemon.", { norm: good.norm, spans: [] }).ok, false);
+  // The correct map still works.
+  assert.equal(locateQuote(doc, "Run zorb stop to stop the daemon.", good).ok, true);
 });
