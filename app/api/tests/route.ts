@@ -9,6 +9,7 @@ import { consumeHostedRunOrReject } from "@/lib/quota-server";
 import { GENERATE_SYSTEM, VERIFY_SYSTEM, verifyPrompt } from "@/lib/prompts.mjs";
 import { applySupport, dropUnaskedFacts, supportedFactNumbers } from "@/lib/key-facts.mjs";
 import { verifyEvidence } from "@/lib/evidence.mjs";
+import { GenerateSchema, RawQuestionSchema, VerifySchema } from "@/lib/tests-schemas";
 import type { Question, QuestionType } from "@/types";
 
 export const maxDuration = 60;
@@ -24,32 +25,7 @@ const MODEL_TIMEOUT_MS = 45_000;
 const ROUTE_BUDGET_MS = 55_000; // all fetch + Bedrock work must finish inside this
 const MIN_TRY_MS = 8_000; // do not start a try with less time than this left
 
-// ── Schemas ────────────────────────────────────────────────────────────────────
-
-const RawQuestionSchema = z.object({
-  type: z.enum(["setup", "everyday", "config", "errors", "limits", "trap"]),
-  question: z.string().describe("The question text"),
-  evidence: z
-    .array(z.object({ fact: z.string().describe("The key fact text, copied exactly"), quote: z.string().describe("A verbatim passage from the documentation that supports the fact") }))
-    .optional()
-    .describe("One verbatim documentation quote per key fact"),
-  keyFacts: z.array(z.string()).describe("1 to 4 short facts a correct answer must include, each one directly asked for by the question"),
-});
-const GenerateSchema = z.object({ questions: z.array(RawQuestionSchema) });
-const VerifySchema = z.object({
-  results: z.array(
-    z.object({
-      i: z.number().int().describe("The item number"),
-      aligned: z.boolean(),
-      evidenceSupport: z
-        .array(z.object({ fact: z.number().int().describe("The key fact's number"), supported: z.boolean() }))
-        .optional()
-        .describe("For each key fact that has a quote: whether the quote states or directly supports the fact"),
-      unaskedFacts: z.array(z.number().int()).optional().describe("Numbers of key facts the question does not ask for"),
-      why: z.string().describe("Short reason"),
-    })
-  ),
-});
+// ── Schemas: see lib/tests-schemas.ts ──────────────────────────────────────────
 
 type RawQuestion = z.infer<typeof RawQuestionSchema> & {
   /** Quotes that are real docs text and that the verifier says support their fact. Set in keepAligned. */

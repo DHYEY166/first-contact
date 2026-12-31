@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { GenerateSchema, RawQuestionSchema, VerifySchema } from "../lib/tests-schemas.ts";
+import { GENERATE_SYSTEM, VERIFY_SYSTEM } from "../lib/prompts.mjs";
+
+const question = { type: "setup", question: "What command stops the zorb daemon?", keyFacts: ["zorb stop"], evidence: [] };
+const result = { i: 0, aligned: true, evidenceSupport: [], why: "fits" };
+
+test("a generated question must include evidence, and an empty array is accepted", () => {
+  assert.equal(RawQuestionSchema.safeParse(question).success, true);
+  const { evidence, ...without } = question;
+  assert.equal(RawQuestionSchema.safeParse(without).success, false);
+  assert.equal(GenerateSchema.safeParse({ questions: [without] }).success, false);
+  assert.equal(GenerateSchema.safeParse({ questions: [question] }).success, true);
+  const filled = { ...question, evidence: [{ fact: "zorb stop", quote: "Run zorb stop to stop the daemon." }] };
+  assert.equal(RawQuestionSchema.safeParse(filled).success, true);
+});
+
+test("a verifier result must include evidenceSupport, and an empty array is accepted", () => {
+  assert.equal(VerifySchema.safeParse({ results: [result] }).success, true);
+  const { evidenceSupport, ...without } = result;
+  assert.equal(VerifySchema.safeParse({ results: [without] }).success, false);
+  assert.equal(VerifySchema.safeParse({ results: [{ ...result, evidenceSupport: [{ fact: 1, supported: true }] }] }).success, true);
+});
+
+test("keyFacts comes before evidence in the question schema, so facts are written first", () => {
+  const keys = Object.keys(RawQuestionSchema.shape);
+  assert.ok(keys.indexOf("keyFacts") >= 0 && keys.indexOf("keyFacts") < keys.indexOf("evidence"), keys.join(","));
+});
+
+test("the prompts ask for empty arrays instead of leaving the fields out", () => {
+  assert.match(GENERATE_SYSTEM, /return an empty evidence array/);
+  assert.match(GENERATE_SYSTEM, /Always include the evidence field/);
+  assert.match(VERIFY_SYSTEM, /return an empty evidenceSupport array/);
+  assert.doesNotMatch(GENERATE_SYSTEM, /leave it out of evidence/);
+  assert.match(VERIFY_SYSTEM, /unaskedFacts/); // existing rules stay
+});
