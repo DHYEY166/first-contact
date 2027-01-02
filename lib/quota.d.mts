@@ -34,6 +34,6 @@ export function consumeHostedRun(
 ): HostedRunResult;
 export function consumeUnlessAborted<I, R>(a: {
   identify: () => Promise<I>;
-  consume: (identity: I) => R;
+  consume: (identity: I) => R | Promise<R>;
   signal?: AbortSignal;
 }): Promise<{ consumed: false } | { consumed: true; result: R }>;
