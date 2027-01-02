@@ -12,7 +12,7 @@ test("a generated question must include evidence, and an empty array is accepted
   assert.equal(RawQuestionSchema.safeParse(without).success, false);
   assert.equal(GenerateSchema.safeParse({ questions: [without] }).success, false);
   assert.equal(GenerateSchema.safeParse({ questions: [question] }).success, true);
-  const filled = { ...question, evidence: [{ fact: "zorb stop", quote: "Run zorb stop to stop the daemon." }] };
+  const filled = { ...question, evidence: [{ fact: 1, quote: "Run zorb stop to stop the daemon." }] };
   assert.equal(RawQuestionSchema.safeParse(filled).success, true);
 });
 
@@ -34,4 +34,20 @@ test("the prompts ask for empty arrays instead of leaving the fields out", () =>
   assert.match(VERIFY_SYSTEM, /return an empty evidenceSupport array/);
   assert.doesNotMatch(GENERATE_SYSTEM, /leave it out of evidence/);
   assert.match(VERIFY_SYSTEM, /unaskedFacts/); // existing rules stay
+});
+
+test("evidence names its fact by number, and a non-integer number still parses so the server can drop it", () => {
+  const withNumber = (fact) => RawQuestionSchema.safeParse({ ...question, evidence: [{ fact, quote: "Run zorb stop to stop the daemon." }] }).success;
+  assert.equal(withNumber(2), true);
+  assert.equal(withNumber(0), true);
+  assert.equal(withNumber(1.5), true);
+  assert.equal(withNumber("zorb stop"), false); // the fact text is no longer the key
+});
+
+test("the verifier schema still requires why, and an empty why is accepted", () => {
+  assert.equal(VerifySchema.safeParse({ results: [{ ...result, why: "" }] }).success, true);
+  const { why, ...without } = result;
+  assert.equal(VerifySchema.safeParse({ results: [without] }).success, false);
+  assert.match(VERIFY_SYSTEM, /empty string when aligned is true/);
+  assert.match(GENERATE_SYSTEM, /1-based number of that key fact/);
 });

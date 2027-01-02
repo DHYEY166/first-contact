@@ -146,10 +146,12 @@ async function readCapped(resp: Response, maxBytes: number): Promise<{ text: str
  */
 async function fetchRaw(
   urlStr: string,
-  domainLock: string | null
+  domainLock: string | null,
+  abortSignal?: AbortSignal
 ): Promise<{ body: string; finalUrl: string; truncated: boolean }> {
   let current = urlStr;
-  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  // The caller's signal (a route-wide deadline) is combined with the 8 s fetch timeout.
+  const signal = abortSignal ? AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), abortSignal]) : AbortSignal.timeout(FETCH_TIMEOUT_MS);
 
   for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
     let url: URL;
@@ -228,7 +230,8 @@ function extractLinks(
 
 /** Validates, fetches and strips a docs URL. Returns text (≤30k chars) and host. */
 export async function fetchDocsSafe(
-  urlStr: string
+  urlStr: string,
+  abortSignal?: AbortSignal
 ): Promise<{ text: string; domain: string }> {
   let url: URL;
   try {
@@ -238,7 +241,7 @@ export async function fetchDocsSafe(
   }
   validateScheme(url);
 
-  const { body, truncated } = await fetchRaw(urlStr, null);
+  const { body, truncated } = await fetchRaw(urlStr, null, abortSignal);
   return { text: stripHtml(body, { truncated }).slice(0, DOCS_CHARS), domain: url.hostname };
 }
 

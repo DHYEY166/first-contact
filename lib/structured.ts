@@ -48,6 +48,8 @@ export async function generateStructured<S extends z.ZodType>(opts: {
   modelId?: string;
   /** A ready model (for example a BYOK one). Takes precedence over modelId. */
   model?: LanguageModel;
+  /** Aborts the call early (for example a route-wide deadline). Combined with the per-call timeout. */
+  abortSignal?: AbortSignal;
 }): Promise<z.infer<S>> {
   try {
     const result = await generateText({
@@ -57,7 +59,7 @@ export async function generateStructured<S extends z.ZodType>(opts: {
       prompt: opts.prompt,
       maxOutputTokens: opts.maxOutputTokens,
       temperature: opts.temperature,
-      abortSignal: AbortSignal.timeout(opts.timeoutMs),
+      abortSignal: opts.abortSignal ? AbortSignal.any([AbortSignal.timeout(opts.timeoutMs), opts.abortSignal]) : AbortSignal.timeout(opts.timeoutMs),
       timeout: { totalMs: opts.timeoutMs },
     });
     opts.meter?.add(result.totalUsage);

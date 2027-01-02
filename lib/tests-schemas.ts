@@ -13,12 +13,12 @@ export const RawQuestionSchema = z.object({
   evidence: z
     .array(
       z.object({
-        fact: z.string().describe("The key fact text, copied exactly from keyFacts"),
+        fact: z.number().describe("The 1-based number of the key fact in keyFacts that the quote supports (1 for the first key fact)"),
         quote: z.string().describe("A verbatim passage from the documentation that supports the fact"),
       })
     )
     .describe(
-      "One verbatim documentation quote per key fact, written after keyFacts. An empty array is fine when the documentation has no passage that supports a fact"
+      "One verbatim documentation quote per key fact, written after keyFacts and naming the fact by its number. An empty array is fine when the documentation has no passage that supports a fact"
     ),
 });
 export const GenerateSchema = z.object({ questions: z.array(RawQuestionSchema) });
@@ -33,7 +33,7 @@ export const VerifySchema = z.object({
           "For each key fact that has a quote: whether the quote states or directly supports the fact. An empty array is fine when no key fact has a quote"
         ),
       unaskedFacts: z.array(z.number().int()).optional().describe("Numbers of key facts the question does not ask for"),
-      why: z.string().describe("Short reason"),
+      why: z.string().describe("A short reason when aligned is false; an empty string when aligned is true"),
     })
   ),
 });

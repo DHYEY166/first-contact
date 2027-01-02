@@ -57,6 +57,8 @@ export interface TestsResponse {
   questions: Question[];
   domain: string;
   usage: Usage;
+  /** Present only when the set was backfilled: each empty slot's type and the question that filled it. */
+  backfill?: { slotType: QuestionType; questionId: string; type: QuestionType; question: string }[];
 }
 
 // Shape sent to POST /api/answer

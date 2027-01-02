@@ -36,3 +36,4 @@ export function extractProviderMessage(responseBody: unknown, apiKey: string): s
 export function createThinkingGuard(): <M extends { role: string; content: unknown }>(prompt: M[]) => M[];
 export function dropBlankAssistantText<M extends { role: string; content: unknown }>(prompt: M[]): M[];
 export function redactSecret(text: string, secret: string): string;
+export function redactErrorMessage<T>(err: T, secret: string): T | Error;

@@ -3,6 +3,7 @@ import { createServerAuth } from "@aws-amplifygen3/auth-js/server";
 import {
   clientIp,
   consumeHostedRun,
+  consumeUnlessAborted,
   createQuotaStore,
   quotaExceededMessage,
   type BurstRoute,
@@ -39,12 +40,19 @@ export async function identify(request: Request): Promise<QuotaIdentity> {
   }
 }
 
-/** Takes one hosted run for /api/tests. Returns a 429 response when the day's limit is reached, else null. */
-export async function consumeHostedRunOrReject(request: Request): Promise<Response | null> {
-  const identity = await identify(request);
-  const result = consumeHostedRun(quotaStore, request.headers, identity);
-  if (result.ok) return null;
-  return Response.json({ error: quotaExceededMessage(result.isSignedIn), code: "quota_exceeded" }, { status: 429 });
+/**
+ * Takes one hosted run for /api/tests. Returns a 429 response when the day's limit is reached, else null.
+ * With a `signal` (the route's deadline), nothing is consumed if it is aborted while the caller is being identified;
+ * the caller then sees null and checks the signal itself.
+ */
+export async function consumeHostedRunOrReject(request: Request, signal?: AbortSignal): Promise<Response | null> {
+  const out = await consumeUnlessAborted({
+    identify: () => identify(request),
+    consume: (identity) => consumeHostedRun(quotaStore, request.headers, identity),
+    signal,
+  });
+  if (!out.consumed || out.result.ok) return null;
+  return Response.json({ error: quotaExceededMessage(out.result.isSignedIn), code: "quota_exceeded" }, { status: 429 });
 }
 
 /**

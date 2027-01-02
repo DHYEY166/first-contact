@@ -11,7 +11,7 @@ import {
   dropBlankAssistantText,
   extractProviderMessage,
   modelNotFoundMessage,
-  redactSecret,
+  redactErrorMessage,
   rejectedKeyMessage,
   validateByokRequest,
   type ByokConfig,
@@ -69,8 +69,8 @@ function sanitizeError(err: unknown, cfg: ByokConfig): unknown {
       isRetryable: err.isRetryable, // keeps the SDK's retry on 429 and 5xx
     });
   }
-  if (err instanceof Error) err.message = redactSecret(err.message, cfg.apiKey);
-  return err;
+  // A read-only message (a timeout DOMException) cannot be assigned: redactErrorMessage returns a new Error then.
+  return redactErrorMessage(err, cfg.apiKey);
 }
 
 /** A model bound to this one request's key. The provider instance is never cached or shared. */

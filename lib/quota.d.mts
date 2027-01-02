@@ -32,3 +32,8 @@ export function consumeHostedRun(
   headers: { keys(): Iterable<string> },
   identity: QuotaIdentity
 ): HostedRunResult;
+export function consumeUnlessAborted<I, R>(a: {
+  identify: () => Promise<I>;
+  consume: (identity: I) => R;
+  signal?: AbortSignal;
+}): Promise<{ consumed: false } | { consumed: true; result: R }>;

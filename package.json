@@ -22,7 +22,10 @@
     "test:lessonurls": "node --test scripts/lesson-urls.test.mjs",
     "test:leak": "node --test scripts/leak-check.test.mjs",
     "test:evidence": "node --test scripts/evidence.test.mjs",
-    "test:schemas": "node --test scripts/tests-schemas.test.mjs"
+    "test:schemas": "node --test scripts/tests-schemas.test.mjs",
+    "test:questionset": "node --test scripts/question-set.test.mjs",
+    "test:halves": "node --test scripts/halves.test.mjs",
+    "test:handler": "node --test scripts/tests-handler.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/amazon-bedrock": "^5.0.161",

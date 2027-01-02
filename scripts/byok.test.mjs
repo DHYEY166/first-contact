@@ -346,3 +346,25 @@ test("a new conversation on the same guard starts clean", () => {
   const again = [sys("b"), user, asst(1), tool(1)];
   assert.equal(guard(again), again);
 });
+
+// ── redactErrorMessage: errors whose message is read-only ──
+import { redactErrorMessage as redactError } from "../lib/byok.mjs";
+test("redactErrorMessage redacts a normal error in place", () => {
+  const err = new Error("bad key sk-test-123 here");
+  const out = redactError(err, "sk-test-123");
+  assert.equal(out, err);
+  assert.equal(out.message, "bad key [redacted] here");
+});
+test("redactErrorMessage handles a read-only message (a timeout DOMException) and keeps its name", () => {
+  const err = new DOMException("The operation was aborted due to timeout sk-test-123", "TimeoutError");
+  assert.throws(() => (err.message = "x"), /* the old assignment threw */ TypeError);
+  const out = redactError(err, "sk-test-123");
+  assert.ok(out instanceof Error);
+  assert.equal(out.name, "TimeoutError");
+  assert.equal(out.message, "The operation was aborted due to timeout [redacted]");
+  assert.ok(!JSON.stringify([out.message, out.name]).includes("sk-test-123"));
+});
+test("redactErrorMessage leaves other values alone", () => {
+  assert.equal(redactError("text", "sk-test-123"), "text");
+  assert.equal(redactError(null, "sk-test-123"), null);
+});
